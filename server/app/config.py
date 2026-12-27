@@ -17,3 +17,9 @@ DB_UPDATE_HOURS = int(os.environ.get("DB_UPDATE_HOURS", "24"))
 MAX_REPO_MB = int(os.environ.get("MAX_REPO_MB", "2048"))
 SCANNER_IMAGE = os.environ.get("SCANNER_IMAGE", "gatecube-scanner:local")
 SCAN_RUNTIME = os.environ.get("SCAN_RUNTIME") or None
+SBOM_AUTHOR = os.environ.get("SBOM_AUTHOR") or "Gatecube"
+# Any service that speaks the OpenAI chat completions format: OpenRouter, a cloud gateway, or a model on your own machine.
+AI_BASE_URL = (os.environ.get("AI_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
+AI_KEY = os.environ.get("AI_KEY") or ""
+AI_MODEL = os.environ.get("AI_MODEL") or ""
+AI_MAX_USD = float(os.environ.get("AI_MAX_USD") or 1)

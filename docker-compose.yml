@@ -46,6 +46,12 @@ services:
       DB_UPDATE_HOURS: ${DB_UPDATE_HOURS:-24}
       MAX_REPO_MB: ${MAX_REPO_MB:-2048}
       SCAN_RUNTIME: ${SCAN_RUNTIME:-}
+      SBOM_AUTHOR: ${SBOM_AUTHOR:-Gatecube}
+      # Only this service gets the key. The web service and the scan containers never see it.
+      AI_KEY: ${OPENROUTER_KEY:-${openrouter_key:-}}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_MAX_USD: ${AI_MAX_USD:-1}
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
 
   # Build only: the worker starts this image itself, one container per scan step.

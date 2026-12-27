@@ -1,0 +1,169 @@
+{
+  "rules": [
+    {
+      "id": "android-debuggable",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Anyone with the device can attach and read its memory. Remove the attribute; the build sets it.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-489"
+        ],
+        "title": "The app can be debugged in release",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "android:debuggable\\s*=\\s*\\\"true\\\"",
+      "paths": {
+        "include": [
+          "*.xml",
+          "*.config",
+          "*.plist"
+        ]
+      },
+      "examples": {
+        "ext": "xml",
+        "bad": [
+          "<application android:debuggable=\"true\"/>"
+        ],
+        "good": [
+          "<application android:debuggable=\"false\"/>"
+        ]
+      }
+    },
+    {
+      "id": "android-cleartext",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Remove usesCleartextTraffic, or allow only the one test host.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-319"
+        ],
+        "title": "The app may talk without encryption",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(usesCleartextTraffic|cleartextTrafficPermitted)\\s*=\\s*\\\"true\\\"",
+      "paths": {
+        "include": [
+          "*.xml",
+          "*.config",
+          "*.plist"
+        ]
+      },
+      "examples": {
+        "ext": "xml",
+        "bad": [
+          "<application android:usesCleartextTraffic=\"true\"/>"
+        ],
+        "good": [
+          "<application android:usesCleartextTraffic=\"false\"/>"
+        ]
+      }
+    },
+    {
+      "id": "ios-any-load",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "NSAllowsArbitraryLoads turns off App Transport Security for every host. List the exceptions.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-319"
+        ],
+        "title": "The app may talk without encryption",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "<key>NSAllowsArbitraryLoads</key>\\s*<true\\s*/>",
+      "paths": {
+        "include": [
+          "*.xml",
+          "*.config",
+          "*.plist"
+        ]
+      },
+      "examples": {
+        "ext": "xml",
+        "bad": [
+          "<key>NSAllowsArbitraryLoads</key><true/>"
+        ],
+        "good": [
+          "<key>NSAllowsArbitraryLoads</key><false/>"
+        ]
+      }
+    },
+    {
+      "id": "dotnet-debug",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "It is slower and shows internals in errors. Set debug to false for release.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-11"
+        ],
+        "title": "Debug mode is on",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "<compilation\\b[^>]*\\bdebug\\s*=\\s*\\\"true\\\"",
+      "paths": {
+        "include": [
+          "*.xml",
+          "*.config",
+          "*.plist"
+        ]
+      },
+      "examples": {
+        "ext": "xml",
+        "bad": [
+          "<compilation debug=\"true\"/>"
+        ],
+        "good": [
+          "<compilation debug=\"false\"/>"
+        ]
+      }
+    },
+    {
+      "id": "dotnet-errors-shown",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Stack traces tell attackers how the system is built. Use RemoteOnly or On.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-209"
+        ],
+        "title": "Error details are shown to visitors",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "<customErrors\\b[^>]*\\bmode\\s*=\\s*\\\"Off\\\"",
+      "paths": {
+        "include": [
+          "*.xml",
+          "*.config",
+          "*.plist"
+        ]
+      },
+      "examples": {
+        "ext": "xml",
+        "bad": [
+          "<customErrors mode=\"Off\"/>"
+        ],
+        "good": [
+          "<customErrors mode=\"RemoteOnly\"/>"
+        ]
+      }
+    }
+  ]
+}

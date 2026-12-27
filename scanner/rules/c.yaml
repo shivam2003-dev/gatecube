@@ -1,0 +1,348 @@
+{
+  "rules": [
+    {
+      "id": "unbounded-copy",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "This function writes until the source ends, not until the target is full, so long input overwrites memory. Use a version that takes the target size, such as snprintf or strlcpy.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-120"
+        ],
+        "title": "Copy without a size limit",
+        "confidence": "MEDIUM"
+      },
+      "patterns": [
+        {
+          "pattern-either": [
+            {
+              "pattern": "strcpy($D,$S)"
+            },
+            {
+              "pattern": "strcat($D,$S)"
+            },
+            {
+              "pattern": "sprintf($D,$F,...,$S,...)"
+            },
+            {
+              "pattern": "vsprintf($D,$S,...)"
+            },
+            {
+              "pattern": "gets($S)"
+            },
+            {
+              "pattern": "stpcpy($D,$S)"
+            }
+          ]
+        },
+        {
+          "pattern-not": "strcpy($D,\"...\")"
+        },
+        {
+          "pattern-not": "strcat($D,\"...\")"
+        }
+      ],
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*s){char b[8]; strcpy(b,s);}",
+          "void f(char*s){char b[8]; sprintf(b,\"%s\",s);}"
+        ],
+        "good": [
+          "void f(char*s){char b[8]; snprintf(b,sizeof b,\"%s\",s);}",
+          "void f(){char b[8]; strcpy(b,\"ok\");}"
+        ]
+      }
+    },
+    {
+      "id": "format-string",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "If someone can choose the format string they can read and write memory. Pass the text as an argument: printf(\"%s\", text).",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-134"
+        ],
+        "title": "Format string comes from data",
+        "confidence": "MEDIUM"
+      },
+      "patterns": [
+        {
+          "pattern-either": [
+            {
+              "pattern": "printf($S)"
+            },
+            {
+              "pattern": "fprintf($F,$S)"
+            },
+            {
+              "pattern": "syslog($P,$S)"
+            },
+            {
+              "pattern": "snprintf($D,$N,$S)"
+            }
+          ]
+        },
+        {
+          "pattern-not": "printf(\"...\")"
+        },
+        {
+          "pattern-not": "fprintf($F,\"...\")"
+        },
+        {
+          "pattern-not": "syslog($P,\"...\")"
+        },
+        {
+          "pattern-not": "snprintf($D,$N,\"...\")"
+        }
+      ],
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*s){printf(s);}",
+          "void f(char*s){fprintf(stderr,s);}"
+        ],
+        "good": [
+          "void f(char*s){printf(\"%s\",s);}",
+          "void f(){printf(\"hi\");}"
+        ]
+      }
+    },
+    {
+      "id": "shell-command",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "Shell characters in the data become commands. Use execve or posix_spawn with separate arguments.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-78"
+        ],
+        "title": "A built-up command goes to a shell",
+        "confidence": "MEDIUM"
+      },
+      "patterns": [
+        {
+          "pattern-either": [
+            {
+              "pattern": "system($X)"
+            },
+            {
+              "pattern": "popen($X,...)"
+            }
+          ]
+        },
+        {
+          "pattern-not": "system(\"...\")"
+        },
+        {
+          "pattern-not": "popen(\"...\",...)"
+        }
+      ],
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*c){system(c);}"
+        ],
+        "good": [
+          "void f(){system(\"ls\");}"
+        ]
+      }
+    },
+    {
+      "id": "scanf-no-width",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "%s without a width writes past the end of the buffer. Give a width, for example %31s for a 32 byte buffer.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-120"
+        ],
+        "title": "scanf reads text without a limit",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\b[sf]?scanf\\s*\\([^;\"]*\"[^\"]*%s",
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(){char b[8]; scanf(\"%s\",b);}"
+        ],
+        "good": [
+          "void f(){char b[8]; scanf(\"%7s\",b);}"
+        ]
+      }
+    },
+    {
+      "id": "copy-sized-by-source",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "The limit has to be the size of the target. With the length of the source it protects nothing.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-120"
+        ],
+        "title": "Copy size is taken from the source",
+        "confidence": "MEDIUM"
+      },
+      "pattern-either": [
+        {
+          "pattern": "strncpy($D,$S,strlen($S))"
+        },
+        {
+          "pattern": "strncat($D,$S,strlen($S))"
+        },
+        {
+          "pattern": "strncpy($D,$S,strlen($S)+1)"
+        }
+      ],
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*d,char*s){strncpy(d,s,strlen(s));}"
+        ],
+        "good": [
+          "void f(char*s){char d[8];strncpy(d,s,sizeof(d)-1);}"
+        ]
+      }
+    },
+    {
+      "id": "realloc-overwrite",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "WARNING",
+      "message": "realloc returns NULL on failure, and this overwrites the only pointer to the old block. Assign to a second variable and check it.",
+      "metadata": {
+        "category": "correctness",
+        "cwe": [
+          "CWE-401"
+        ],
+        "title": "Memory is lost when realloc fails",
+        "confidence": "MEDIUM"
+      },
+      "pattern": "$P = realloc($P, ...)",
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*p){p=realloc(p,9);}"
+        ],
+        "good": [
+          "void f(char*p){char*q=realloc(p,9);}"
+        ]
+      }
+    },
+    {
+      "id": "temporary-name",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "WARNING",
+      "message": "Between choosing the name and opening the file, someone else can create it. Use mkstemp.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-377"
+        ],
+        "title": "Temporary file name can be guessed",
+        "confidence": "MEDIUM"
+      },
+      "pattern-either": [
+        {
+          "pattern": "mktemp(...)"
+        },
+        {
+          "pattern": "tmpnam(...)"
+        },
+        {
+          "pattern": "tempnam(...)"
+        }
+      ],
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(char*t){mktemp(t);}"
+        ],
+        "good": [
+          "void f(char*t){mkstemp(t);}"
+        ]
+      }
+    },
+    {
+      "id": "tls-not-verified",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "ERROR",
+      "message": "Anyone on the network path can pose as the server. Require verification.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-295"
+        ],
+        "title": "TLS certificate is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(SSL_(CTX_)?set_verify\\s*\\([^;]*SSL_VERIFY_NONE|mbedtls_ssl_conf_authmode\\s*\\([^;]*VERIFY_NONE|CURLOPT_SSL_VERIFY(PEER|HOST)\\s*,\\s*(0L?|false)\\b)",
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(void*c){SSL_CTX_set_verify(c,SSL_VERIFY_NONE,0);}",
+          "void f(void*c){mbedtls_ssl_conf_authmode(c,MBEDTLS_SSL_VERIFY_NONE);}",
+          "void f(void*c){curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,0L);}"
+        ],
+        "good": [
+          "void f(void*c){SSL_CTX_set_verify(c,SSL_VERIFY_PEER,0);}"
+        ]
+      }
+    },
+    {
+      "id": "predictable-random",
+      "languages": [
+        "c",
+        "cpp"
+      ],
+      "severity": "INFO",
+      "message": "rand must not create keys, tokens, nonces or challenges. Use the system or hardware random source.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-338"
+        ],
+        "title": "rand is predictable",
+        "confidence": "LOW"
+      },
+      "pattern": "srand(...)",
+      "examples": {
+        "ext": "c",
+        "bad": [
+          "void f(){srand(time(0));}"
+        ],
+        "good": [
+          "void f(){getrandom(b,8,0);}"
+        ]
+      }
+    }
+  ]
+}

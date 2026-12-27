@@ -1,0 +1,186 @@
+{
+  "rules": [
+    {
+      "id": "certificate-not-checked",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Accepting every certificate lets anyone on the network path pose as the server. Remove the callback or pin your own certificate.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-295"
+        ],
+        "title": "TLS certificate is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "badCertificateCallback\\s*=\\s*\\(?[^;{]*?(=>\\s*true|\\{\\s*return\\s+true)|badCertificateCallback\\s*=\\s*\\([^)]*\\)\\s*\\{\\s*return\\s+true",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f(){c.badCertificateCallback = (cert, host, port) => true;}",
+          "void f(){c.badCertificateCallback = (cert, host, port) { return true; };}"
+        ],
+        "good": [
+          "void f(){c.badCertificateCallback = check;}"
+        ]
+      }
+    },
+    {
+      "id": "raw-query-interpolated",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Values become part of the query, so input can change it. Use ? and pass the values as arguments.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-89"
+        ],
+        "title": "SQL is built from text and values",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\braw(Query|Insert|Update|Delete)\\s*\\(\\s*(\\\"[^\\\"]*\\$|'[^']*\\$)",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f(n){db.rawQuery('select * from u where n=$n');}"
+        ],
+        "good": [
+          "void f(n){db.rawQuery('select * from u where n=?', [n]);}"
+        ]
+      }
+    },
+    {
+      "id": "secret-in-preferences",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Shared preferences are plain files on the device. Use flutter_secure_storage.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-312"
+        ],
+        "title": "A secret is stored unprotected",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\.setString\\s*\\(\\s*['\\\"][^'\\\"]*(token|password|passwd|secret|pin|api_?key)[^'\\\"]*['\\\"]",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f(){prefs.setString('auth_token', t);}"
+        ],
+        "good": [
+          "void f(){prefs.setString('theme', t);}"
+        ]
+      }
+    },
+    {
+      "id": "plain-http",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Anyone on the network path can read and change it. Use https.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-319"
+        ],
+        "title": "Data is sent without encryption",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "Uri\\.parse\\s*\\(\\s*['\\\"]http://(?!localhost|127\\.|10\\.0\\.2\\.2)",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f(){get(Uri.parse('http://api.test/x'));}"
+        ],
+        "good": [
+          "void f(){get(Uri.parse('https://api.test/x'));}",
+          "void f(){get(Uri.parse('http://localhost/x'));}"
+        ]
+      }
+    },
+    {
+      "id": "context-after-await",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "If the user has left the screen, using context here throws. Check mounted first.",
+      "metadata": {
+        "category": "correctness",
+        "title": "Screen may be gone after await",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\bawait\\b[^;]*;\\s*(Navigator|ScaffoldMessenger|Theme)\\.(of|push|pop)\\w*\\s*\\(\\s*context",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f() async {await g(); Navigator.of(context).pop();}"
+        ],
+        "good": [
+          "void f() async {await g(); if (!mounted) return; Navigator.of(context).pop();}"
+        ]
+      }
+    },
+    {
+      "id": "print-left-in",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "It also writes to the device log in release builds, where other tools can read it. Use a logger.",
+      "metadata": {
+        "category": "maintainability",
+        "title": "print is left in the code",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "^\\s*print\\s*\\(",
+      "paths": {
+        "include": [
+          "*.dart"
+        ]
+      },
+      "examples": {
+        "ext": "dart",
+        "bad": [
+          "void f(){\n  print('x');\n}"
+        ],
+        "good": [
+          "void f(){\n  log.info('x');\n}"
+        ]
+      }
+    }
+  ]
+}

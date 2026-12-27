@@ -1,32 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ago, CATEGORIES, num, plural, SEVERITIES, STEPS, useApi, type Category, type Overview, type Repo } from "@/lib/api";
+import { ago, CATEGORIES, num, plural, SEVERITIES, useApi, type Category, type Overview, type Repo } from "@/lib/api";
 import { countOf, Cube, gateText, isActive, Scene, Sev, Track } from "@/lib/cube";
+import { FixFirst } from "@/lib/findings";
 import { Icon } from "@/lib/icons";
 
 const badness = (r: Repo) =>
   !r.grades ? -1 : (r.grades.gate === "failed" ? 1e6 : 0) + (r.counts.critical ?? 0) * 1e3 + (r.counts.high ?? 0);
-
-function Activity({ data }: { data: Overview }) {
-  const recent = data.repos.filter((r) => r.scan_id).sort((a, b) =>
-    Number(isActive(b)) - Number(isActive(a)) || Number(b.scan_status === "running") - Number(a.scan_status === "running") || b.scan_id! - a.scan_id!).slice(0, 6);
-  const total = Object.keys(STEPS).length;
-  return (
-    <section className="panel"><h2>Scans</h2>
-      <div className="queue">{recent.map((r) => (
-        <Link key={r.id} href={`/repo/?id=${r.id}`}>
-          <Cube size={18} faces={r.grades?.faces} />
-          <span><strong className="wrap">{r.full_name}</strong>
-            {r.scan_status === "running"
-              ? <span className="meter" style={{ display: "block", marginTop: 6 }} role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={r.steps_done}><i style={{ width: `${(100 * r.steps_done) / total}%` }} /></span>
-              : <span className="small muted">{gateText(r)}</span>}</span>
-          <span className="small muted">{r.scan_status === "running" ? `Step ${Math.min(total, r.steps_done + 1)} of ${total}` : r.scan_status === "queued" ? "Waiting" : r.scan_status === "failed" ? "Failed" : ago(r.finished_at)}</span>
-        </Link>))}
-      </div>
-    </section>
-  );
-}
 
 export default function Page() {
   const [busy, setBusy] = useState(true);
@@ -61,7 +42,7 @@ export default function Page() {
           <div className="tallies">{SEVERITIES.map((s) => (
             <Link key={s} href={`/findings/?severity=${s}`}><span className="big nums">{num(countOf(data.matrix, null, s))}</span><Sev level={s} /></Link>))}</div>
           <p className="muted">{plural(data.fixed_30d, "finding")} fixed in the last 30 days.</p>
-          <div className="row"><Link className="btn primary" href="/findings/">Review findings</Link><Link className="btn" href="/settings/">Add repositories</Link></div>
+          <div className="row"><Link className="btn primary" href="/findings/">Review findings</Link></div>
         </div>
         <Scene onPoint={setPointed} items={[...data.repos].sort((a, b) => badness(b) - badness(a)).map((r) => ({
           id: r.id, label: `${r.full_name}: ${gateText(r)}`, faces: r.grades?.faces, scanning: r.scan_status === "running", dim: !r.enabled || !r.connected, href: `/repo/?id=${r.id}` }))} />
@@ -71,16 +52,9 @@ export default function Page() {
       </section>
       <div className="cols">
         <section className="panel">
-          <h2>Fix first</h2>
-          {data.first.length === 0 && <p className="muted">{busy ? "Findings appear here as scans finish." : "No critical or high findings are open."}</p>}
-          <div className="queue">{data.first.map((f) => (
-            <Link key={f.id} href={`/repo/?id=${f.repo_id}&finding=${f.id}&category=${f.category}`}>
-              <span className="chip"><Icon name={f.category} color={`var(--${f.severity})`} /></span>
-              <span><strong className="wrap">{f.title}</strong><span className="small muted wrap">{f.full_name}{f.meta.exploited && ", used in real attacks"}</span></span>
-              <Sev level={f.severity} />
-            </Link>))}</div>
+          <div className="row between"><h2>Fix first</h2><Link href="/findings/">All findings</Link></div>
+          <FixFirst groups={data.first} empty={busy ? "Findings appear here as scans finish." : "No critical or high findings are open."} />
         </section>
-        <div className="stack" style={{ gap: 22 }}>
           <section className="panel">
             <h2>Open findings by type</h2>
             <div className="bars" onMouseLeave={() => setCategory(null)}>{sums.map(({ c, counts, total }) => (
@@ -90,8 +64,6 @@ export default function Page() {
               </Link>))}</div>
             <div className="legend">{SEVERITIES.map((s) => <Sev key={s} level={s} n={countOf(data.matrix, category, s)} />)}<span className="small muted">{category ? CATEGORIES[category] : "All types"}</span></div>
           </section>
-          <Activity data={data} />
-        </div>
       </div>
     </>
   );

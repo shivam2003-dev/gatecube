@@ -1,0 +1,193 @@
+{
+  "rules": [
+    {
+      "id": "form-without-encryption",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Anyone on the network path can read what people type. Use https.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-319"
+        ],
+        "title": "A form sends data without encryption",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)<form\\b[^>]*\\baction\\s*=\\s*[\\\"']http://",
+      "paths": {
+        "include": [
+          "*.html",
+          "*.htm",
+          "*.cshtml",
+          "*.razor",
+          "*.jsp",
+          "*.php",
+          "*.vue"
+        ]
+      },
+      "examples": {
+        "ext": "html",
+        "bad": [
+          "<form action=\"http://a.test/x\">"
+        ],
+        "good": [
+          "<form action=\"/x\">"
+        ]
+      }
+    },
+    {
+      "id": "image-without-text",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "Screen readers cannot describe it. Add alt, or alt=\"\" for decoration.",
+      "metadata": {
+        "category": "maintainability",
+        "title": "Image has no text alternative",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)<img\\b(?![^>]*\\balt\\b)[^>]*>",
+      "paths": {
+        "include": [
+          "*.html",
+          "*.htm",
+          "*.cshtml",
+          "*.razor",
+          "*.jsp",
+          "*.vue"
+        ]
+      },
+      "examples": {
+        "ext": "html",
+        "bad": [
+          "<img src=\"a.png\">"
+        ],
+        "good": [
+          "<img src=\"a.png\" alt=\"Chart\">"
+        ]
+      }
+    },
+    {
+      "id": "page-without-language",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "Screen readers then guess how to pronounce it. Add lang to the html tag.",
+      "metadata": {
+        "category": "maintainability",
+        "title": "Page does not name its language",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)<html(?![^>]*\\blang\\b)[^>]*>",
+      "paths": {
+        "include": [
+          "*.html",
+          "*.htm"
+        ]
+      },
+      "examples": {
+        "ext": "html",
+        "bad": [
+          "<html><body></body></html>"
+        ],
+        "good": [
+          "<html lang=\"en\"></html>"
+        ]
+      }
+    },
+    {
+      "id": "razor-raw-html",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "If any of this text comes from people, they can run scripts in other people's browsers. Remove Html.Raw or clean the text first.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-79"
+        ],
+        "title": "Text is shown without escaping",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "@?Html\\.Raw\\s*\\(\\s*(?!\\\")",
+      "paths": {
+        "include": [
+          "*.cshtml",
+          "*.razor"
+        ]
+      },
+      "examples": {
+        "ext": "cshtml",
+        "bad": [
+          "<p>@Html.Raw(Model.Text)</p>"
+        ],
+        "good": [
+          "<p>@Model.Text</p>"
+        ]
+      }
+    },
+    {
+      "id": "focus-hidden",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "People who use a keyboard lose their place. Style :focus-visible instead of removing the outline.",
+      "metadata": {
+        "category": "maintainability",
+        "title": "Keyboard focus is made invisible",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "outline\\s*:\\s*(none|0)\\s*(!important)?\\s*[;}]",
+      "paths": {
+        "include": [
+          "*.css",
+          "*.scss",
+          "*.less"
+        ]
+      },
+      "examples": {
+        "ext": "css",
+        "bad": [
+          "a:focus{outline:none;}"
+        ],
+        "good": [
+          "a:focus{outline:2px solid red;}"
+        ]
+      }
+    },
+    {
+      "id": "css-import",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "Each one loads only after the last. Link or bundle the files.",
+      "metadata": {
+        "category": "performance",
+        "title": "@import delays the page",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "^\\s*@import\\s+(url\\()?[\\\"']?(https?:)?//",
+      "paths": {
+        "include": [
+          "*.css"
+        ]
+      },
+      "examples": {
+        "ext": "css",
+        "bad": [
+          "@import url('https://a.test/x.css');"
+        ],
+        "good": [
+          "@import './x.css';"
+        ]
+      }
+    }
+  ]
+}

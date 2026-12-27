@@ -1,0 +1,94 @@
+{
+  "rules": [
+    {
+      "id": "secret-in-defaults",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "UserDefaults is a plain file on the device. Use the Keychain.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-312"
+        ],
+        "title": "A secret is stored unprotected",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)UserDefaults\\.standard\\.set\\s*\\([^\\n]*forKey:\\s*\\\"[^\\\"]*(token|password|secret|pin|api_?key)[^\\\"]*\\\"",
+      "paths": {
+        "include": [
+          "*.swift"
+        ]
+      },
+      "examples": {
+        "ext": "swift",
+        "bad": [
+          "UserDefaults.standard.set(t, forKey: \"authToken\")"
+        ],
+        "good": [
+          "UserDefaults.standard.set(t, forKey: \"theme\")"
+        ]
+      }
+    },
+    {
+      "id": "keychain-always",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Use kSecAttrAccessibleWhenUnlockedThisDeviceOnly.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-522"
+        ],
+        "title": "Keychain item is readable while locked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\bkSecAttrAccessibleAlways(ThisDeviceOnly)?\\b",
+      "paths": {
+        "include": [
+          "*.swift"
+        ]
+      },
+      "examples": {
+        "ext": "swift",
+        "bad": [
+          "let a = kSecAttrAccessibleAlways"
+        ],
+        "good": [
+          "let a = kSecAttrAccessibleWhenUnlocked"
+        ]
+      }
+    },
+    {
+      "id": "forced-try",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "Handle the error with do and catch, or use try?.",
+      "metadata": {
+        "category": "correctness",
+        "title": "try! crashes on any error",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\btry!",
+      "paths": {
+        "include": [
+          "*.swift"
+        ]
+      },
+      "examples": {
+        "ext": "swift",
+        "bad": [
+          "let a = try! f()"
+        ],
+        "good": [
+          "let a = try? f()"
+        ]
+      }
+    }
+  ]
+}

@@ -96,8 +96,9 @@ export function LetterBox({ value }: { value: Letter | undefined }) {
 const SHAPES: Record<Severity, string> = {
   critical: "M4 0h4l4 4v4l-4 4H4L0 8V4z", high: "M6 0l6 12H0z", medium: "M6 0l6 6-6 6-6-6z", low: "M1 4h10v4H1z" };
 export const title = (s: string) => s[0].toUpperCase() + s.slice(1);
+export const SevIcon = ({ level }: { level: Severity }) => <svg width="12" height="12" aria-hidden="true"><path d={SHAPES[level]} fill={`var(--${level})`} /></svg>;
 export function Sev({ level, n }: { level: Severity; n?: number }) {
-  return <span className="sev"><svg width="12" height="12" aria-hidden="true"><path d={SHAPES[level]} fill={`var(--${level})`} /></svg>{title(level)}{n != null && <span className="nums muted">{n.toLocaleString("en")}</span>}</span>;
+  return <span className="sev"><SevIcon level={level} />{title(level)}{n != null && <span className="nums muted">{n.toLocaleString("en")}</span>}</span>;
 }
 
 export const countOf = (m: Count[], c: Category | null, s: Severity) =>

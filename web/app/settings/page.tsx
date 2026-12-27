@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { ago, call, num, useApi, type System } from "@/lib/api";
+import { ago, call, num, plural, useApi, type System } from "@/lib/api";
 
 const DATABASES: Record<string, string> = {
   vulnerabilities: "Known vulnerabilities (Grype)", malicious_packages: "Malicious packages (OpenSSF, through OSV)",
@@ -66,6 +66,11 @@ export default function Page() {
           <input id="name" className="input" style={{ flex: "0 1 320px" }} required placeholder="owner/repository" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn">Add repository</button>
         </form>
+      </section>
+      <section className="panel">
+        <h2>AI review</h2>
+        {data.ai.ready ? <p>Uses {data.ai.model} through {data.ai.host}. One review costs at most ${data.ai.limit}. The last 30 days cost ${data.ai.spent.toFixed(2)} for {plural(data.ai.calls, "request")}. Turn it on for each repository on its Summary page.</p>
+          : <p style={{ maxWidth: "70ch" }}>Not set up. Put OPENROUTER_KEY and AI_MODEL in the .env file, then run <code>docker compose up -d</code>. For a model on your own machine, set AI_BASE_URL too.</p>}
       </section>
       <section className="panel">
         <div className="row between"><h2>Security databases</h2>

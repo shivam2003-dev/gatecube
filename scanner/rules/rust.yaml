@@ -1,0 +1,125 @@
+{
+  "rules": [
+    {
+      "id": "certificate-not-checked",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Anyone on the network path can pose as the server. Add your own CA with add_root_certificate instead.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-295"
+        ],
+        "title": "TLS certificate is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "danger_accept_invalid_(certs|hostnames)\\s*\\(\\s*true",
+      "paths": {
+        "include": [
+          "*.rs"
+        ]
+      },
+      "examples": {
+        "ext": "rs",
+        "bad": [
+          "fn f(){b.danger_accept_invalid_certs(true);}"
+        ],
+        "good": [
+          "fn f(){b.danger_accept_invalid_certs(false);}"
+        ]
+      }
+    },
+    {
+      "id": "shell-command",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Shell characters in the data become commands. Start the program directly and pass arguments one by one.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-78"
+        ],
+        "title": "A command goes through a shell",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "Command::new\\s*\\(\\s*\\\"(/bin/)?(ba)?sh\\\"\\s*\\)\\s*\\.arg\\s*\\(\\s*\\\"-c\\\"\\s*\\)\\s*\\.arg\\s*\\(\\s*(?!\\\")",
+      "paths": {
+        "include": [
+          "*.rs"
+        ]
+      },
+      "examples": {
+        "ext": "rs",
+        "bad": [
+          "fn f(c:&str){Command::new(\"sh\").arg(\"-c\").arg(c);}"
+        ],
+        "good": [
+          "fn f(c:&str){Command::new(\"ls\").arg(c);}"
+        ]
+      }
+    },
+    {
+      "id": "mutable-static",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Two threads can change this at the same time, which is undefined behaviour. Use a Mutex, an atomic or OnceLock.",
+      "metadata": {
+        "category": "correctness",
+        "title": "Shared state without protection",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "^\\s*(pub\\s+)?static\\s+mut\\s+\\w+",
+      "paths": {
+        "include": [
+          "*.rs"
+        ]
+      },
+      "examples": {
+        "ext": "rs",
+        "bad": [
+          "static mut N: u32 = 0;"
+        ],
+        "good": [
+          "static N: AtomicU32 = AtomicU32::new(0);"
+        ]
+      }
+    },
+    {
+      "id": "transmute",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "A wrong size or layout here corrupts memory. Use from_ne_bytes, a cast or a safe wrapper.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-843"
+        ],
+        "title": "transmute switches off type checks",
+        "confidence": "LOW"
+      },
+      "pattern-regex": "\\bmem::transmute\\b",
+      "paths": {
+        "include": [
+          "*.rs"
+        ]
+      },
+      "examples": {
+        "ext": "rs",
+        "bad": [
+          "fn f(){unsafe{std::mem::transmute(a)}}"
+        ],
+        "good": [
+          "fn f(){u32::from_ne_bytes(a)}"
+        ]
+      }
+    }
+  ]
+}

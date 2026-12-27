@@ -10,9 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import db, github, sandbox
-from .config import DB_UPDATE_HOURS, MAX_REPO_MB, POLL_MINUTES, RESCAN_HOURS
+from . import ai, db, github, sandbox
+from .config import DB_UPDATE_HOURS, MAX_REPO_MB, POLL_MINUTES, RESCAN_HOURS, SBOM_AUTHOR
 from .grade import CATEGORIES, SEVERITIES, regrade
+from .standards import classify
 
 log = logging.getLogger("worker")
 stop = threading.Event()
@@ -24,6 +25,7 @@ STEPS = {
     "deps": {"memory": "3g", "db": "ro"},
     "malware": {"memory": "3g", "db": "ro"},
     "stats": {"memory": "2g"},
+    "lint": {"memory": "3g", "cpus": 3, "timeout": 1800},
     "cbom": {"memory": "1g"},
 }
 
@@ -54,12 +56,13 @@ def clean_findings(raw):
         rule, file = text(f.get("rule"), 300), text(f.get("file"), 1000)
         base = "\x1f".join((f["category"], rule, file, text(f.get("key"), 300)))
         seen[base] = seen.get(base, 0) + 1
-        line = f.get("line")
+        line, meta = f.get("line"), scrub(f.get("meta") or {})
+        meta["cwe"], meta["owasp"] = classify(f["category"], meta.get("cwe"))
         out.append({"fingerprint": hashlib.sha256(f"{base}\x1f{seen[base]}".encode()).hexdigest()[:32],
                     "category": f["category"], "rule": rule, "severity": f["severity"], "file": file,
                     "title": text(f.get("title"), 300), "description": text(f.get("description"), 4000),
                     "line": line if isinstance(line, int) and 0 < line < 2**31 else None,
-                    "meta": Jsonb(scrub(f.get("meta") or {}))})
+                    "meta": Jsonb(meta)})
     return out
 
 
@@ -85,13 +88,34 @@ def set_step(scan_id, step, status, seconds=None, error=None):
            scan_id, step, status, seconds, error)
 
 
-def run_one(scan, step, options, source, stats):
+def store_packages(conn, repo_id, packages, of_images=False):
+    rows = [(repo_id, *(text(p.get(k), 300) for k in ("ecosystem", "name", "version", "purl")), p["scope"], p.get("dev"), p.get("used"),
+             Jsonb(scrub(p.get("path") or [])), Jsonb(scrub(p.get("licences") or [])), text(p.get("file"), 1000), text(p.get("image"), 300))
+            for p in packages[:50000] if p.get("scope") in ("direct", "transitive", "unknown")]
+    conn.execute("delete from packages where repo_id=%s and (image<>'')=%s", (repo_id, of_images))
+    with conn.cursor() as cur, cur.copy("copy packages (repo_id, ecosystem, name, version, purl, scope, dev, used, path, licences, file, image) from stdin") as copy:
+        for r in rows:
+            copy.write_row(r)
+
+
+def store_blocks(conn, repo_id, blocks):
+    conn.execute("delete from blocks where repo_id=%s", (repo_id,))
+    with conn.cursor() as cur, cur.copy("copy blocks (repo_id, hash, file, line, name, lines) from stdin") as copy:
+        for b in blocks[:10000]:
+            copy.write_row((repo_id, text(b["hash"], 64), text(b["file"], 1000), int(b["line"]), text(b["name"], 200), int(b["lines"])))
+
+
+def run_one(scan, step, options, source, stats, data=None):
     started, out = time.time(), sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
     set_step(scan["id"], step, "running")
     try:
-        result = sandbox.run_step(step, out, source, **options)
+        result = sandbox.run_step(step, out, source, data=data, **options)
         with db.pool.connection() as conn:
             store(conn, scan["repo_id"], scan["id"], step, clean_findings(result.get("findings") or []))
+            if "packages" in result:
+                store_packages(conn, scan["repo_id"], result["packages"])
+            if "blocks" in result:
+                store_blocks(conn, scan["repo_id"], result["blocks"])
             for kind in ("sbom", "cbom"):
                 if kind in result:
                     conn.execute("""insert into boms values (%s,%s,%s,%s) on conflict (repo_id, kind)
@@ -104,6 +128,83 @@ def run_one(scan, step, options, source, stats):
         log.exception("scan %s step %s failed", scan["id"], step)
         set_step(scan["id"], step, "failed", time.time() - started, text(exc, 1500))
         return False
+    finally:
+        sandbox.remove_volume(out)
+
+
+MAX_IMAGES = 12
+
+
+def image_result(ref):
+    cached = db.one("select result from image_cache where ref=%s and at > now() - interval '20 hours'", ref)
+    if cached:
+        return cached["result"]
+    out = sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
+    try:
+        result = sandbox.run_step("image", out, network=True, db="ro", memory="3g", timeout=900, data={"ref": ref})
+    finally:
+        sandbox.remove_volume(out)
+    db.run("insert into image_cache values (%s,%s) on conflict (ref) do update set result=excluded.result, at=now()", ref, Jsonb(result))
+    return result
+
+
+def scan_images(scan, found):
+    """Images named in the repository. They are pulled by a container that never sees the repository."""
+    started = time.time()
+    set_step(scan["id"], "images", "running")
+    findings, packages, rows, failed, scanned = [], [], [], 0, 0
+    for i in sorted(found[:100], key=lambda i: not i.get("final")):
+        ref, status, detail, info = text(i.get("ref"), 300), "done", None, {}
+        if not i.get("public"):
+            status, detail = "skipped", "Not on a public registry Gatecube knows"
+        elif not i.get("final"):
+            status, detail = "skipped", "Only used while building"
+        elif scanned >= MAX_IMAGES:
+            status, detail = "skipped", f"Only the first {MAX_IMAGES} images are scanned"
+        else:
+            scanned += 1
+            try:
+                result = image_result(ref)
+                info = result["image"]
+                findings += [{**f, "file": i["file"], "line": i.get("line")} for f in result["findings"]]
+                packages += result["packages"]
+            except Exception as exc:
+                log.warning("image %s failed: %s", ref, exc)
+                status, detail, failed = "failed", text(exc, 500), failed + 1
+        rows.append((scan["repo_id"], ref, text(i.get("file"), 1000), i.get("line"), bool(i.get("final")), status, detail, Jsonb(scrub(info))))
+    with db.pool.connection() as conn:
+        if not failed:  # otherwise the missing image would look repaired
+            store(conn, scan["repo_id"], scan["id"], "images", clean_findings(findings))
+        store_packages(conn, scan["repo_id"], packages, of_images=True)
+        conn.execute("delete from images where repo_id=%s", (scan["repo_id"],))
+        with conn.cursor() as cur:
+            cur.executemany("insert into images values (%s,%s,%s,%s,%s,%s,%s,%s) on conflict do nothing", rows)
+    set_step(scan["id"], "images", "failed" if failed else "done", time.time() - started,
+             f"{failed} of {scanned} images could not be read. See the Packages page of this repository." if failed else None)
+    return not failed
+
+
+def ai_review(scan, repo, sha, source, stats):
+    """Runs after the rules, so it does not repeat them. A failure here never fails the scan."""
+    last = db.one("select s.sha, s.stats from scans s join scan_steps t on t.scan_id=s.id and t.step='ai' and t.status='done' "
+                  "where s.repo_id=%s and s.id<%s order by s.id desc limit 1", repo["id"], scan["id"])
+    if last and last["sha"] == sha and last["stats"].get("ai_model") == ai.AI_MODEL:
+        stats.update({k: v for k, v in last["stats"].items() if k.startswith("ai_")})
+        return
+    started, out = time.time(), sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
+    set_step(scan["id"], "ai", "running")
+    try:
+        files = sandbox.run_step("snapshot", out, source, memory="2g", timeout=600)["files"]
+        known = [(f["file"], f["line"], c) for f in db.rows("select file, line, meta from findings where repo_id=%s and status<>'fixed' and category in ('vulnerability','iac','crypto')", repo["id"])
+                 for c in f["meta"].get("cwe") or []]
+        kept, numbers, notes = ai.examine(ai.Review(repo["id"], scan["id"], files), known)
+        with db.pool.connection() as conn:
+            store(conn, repo["id"], scan["id"], "ai", clean_findings(ai.merge(ai.carry(repo["id"], files), kept)))
+        stats.update(numbers, ai_model=ai.AI_MODEL)
+        set_step(scan["id"], "ai", "failed" if notes else "done", time.time() - started, text("; ".join(dict.fromkeys(notes)), 1500) or None)
+    except Exception as exc:
+        log.exception("scan %s AI review failed", scan["id"])
+        set_step(scan["id"], "ai", "failed", time.time() - started, text(exc, 1500))
     finally:
         sandbox.remove_volume(out)
 
@@ -128,7 +229,11 @@ def scan_repo(scan):
         db.run("update scans set sha=%s, branch=%s where id=%s", text(head["sha"], 64), text(head["branch"], 200), scan["id"])
         stats = {}
         with ThreadPoolExecutor(3) as pool:
-            ok = list(pool.map(lambda s: run_one(scan, s, STEPS[s], source, stats), STEPS))
+            pictures = pool.submit(scan_images, scan, head.get("images") or [])
+            ok = list(pool.map(lambda s: run_one(scan, s, STEPS[s], source, stats, {"name": repo["full_name"], "author": SBOM_AUTHOR}), STEPS))
+            ok.append(pictures.result())
+        if repo["ai"] and ai.ready():
+            ai_review(scan, repo, text(head["sha"], 64), source, stats)
     finally:
         sandbox.remove_volume(source)
         sandbox.remove_volume(out)
@@ -212,6 +317,16 @@ def poller():
                 break
 
 
+def reclassify():
+    """Findings stored before CWE and OWASP ids had one spelling."""
+    with db.pool.connection() as c:
+        for f in c.execute("select id, category, meta from findings where jsonb_typeof(meta->'owasp') is distinct from 'array' or exists "
+                           "(select 1 from jsonb_array_elements_text(meta->'owasp') o where o !~ '^A[0-9]{2}:2025$') or exists "
+                           "(select 1 from jsonb_array_elements_text(case when jsonb_typeof(meta->'cwe')='array' then meta->'cwe' else '[]' end) w where w !~ '^CWE-[0-9]+$')").fetchall():
+            cwe, owasp = classify(f["category"], f["meta"].get("cwe"))
+            c.execute("update findings set meta = meta || %s where id=%s", (Jsonb({"cwe": cwe, "owasp": owasp}), f["id"]))
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -219,6 +334,8 @@ def main():
     db.init()
     sandbox.clean_up()
     db.run("update scans set status='queued', started_at=null where status='running'")
+    reclassify()
+    db.set_setting("ai", {"ready": ai.ready(), "model": ai.AI_MODEL, "host": httpx.URL(ai.AI_BASE_URL).host, "limit": ai.AI_MAX_USD})
     db.set_setting("worker", {"at": int(time.time())})
     threading.Thread(target=heartbeat, daemon=True).start()
     threading.Thread(target=poller, daemon=True).start()

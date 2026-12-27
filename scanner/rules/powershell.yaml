@@ -1,0 +1,133 @@
+{
+  "rules": [
+    {
+      "id": "run-downloaded-code",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Whoever controls that address controls this machine. Download, check the hash, then run.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-494"
+        ],
+        "title": "Downloaded code is run unseen",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)(iex|invoke-expression)\\b[^\\n]*(downloadstring|invoke-webrequest|iwr|invoke-restmethod|irm)\\b|(downloadstring|iwr|irm|invoke-webrequest)\\b[^\\n]*\\|\\s*(iex|invoke-expression)",
+      "paths": {
+        "include": [
+          "*.ps1",
+          "*.psm1"
+        ]
+      },
+      "examples": {
+        "ext": "ps1",
+        "bad": [
+          "iex (New-Object Net.WebClient).DownloadString('https://a.test')",
+          "irm https://a.test | iex"
+        ],
+        "good": [
+          "Invoke-WebRequest https://a.test -OutFile a.zip"
+        ]
+      }
+    },
+    {
+      "id": "invoke-expression",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Input can add commands. Call the command directly with &.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-95"
+        ],
+        "title": "Text is run as code",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)^\\s*(iex|invoke-expression)\\s+[^\\n|]*\\$",
+      "paths": {
+        "include": [
+          "*.ps1",
+          "*.psm1"
+        ]
+      },
+      "examples": {
+        "ext": "ps1",
+        "bad": [
+          "Invoke-Expression \"dir $path\""
+        ],
+        "good": [
+          "& dir $path"
+        ]
+      }
+    },
+    {
+      "id": "certificate-not-checked",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Anyone on the network path can pose as the server.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-295"
+        ],
+        "title": "TLS certificate is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)-SkipCertificateCheck\\b|ServerCertificateValidationCallback\\s*=\\s*\\{\\s*\\$true",
+      "paths": {
+        "include": [
+          "*.ps1",
+          "*.psm1"
+        ]
+      },
+      "examples": {
+        "ext": "ps1",
+        "bad": [
+          "irm https://a.test -SkipCertificateCheck"
+        ],
+        "good": [
+          "irm https://a.test"
+        ]
+      }
+    },
+    {
+      "id": "password-as-text",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Everyone who can read the script has it. Ask for it with Read-Host or fetch it from a vault.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-798"
+        ],
+        "title": "A password is in the script",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)ConvertTo-SecureString\\s+(-String\\s+)?[\\\"'][^\\\"'$]+[\\\"'][^\\n]*-AsPlainText",
+      "paths": {
+        "include": [
+          "*.ps1",
+          "*.psm1"
+        ]
+      },
+      "examples": {
+        "ext": "ps1",
+        "bad": [
+          "ConvertTo-SecureString 'Summer2024' -AsPlainText -Force"
+        ],
+        "good": [
+          "ConvertTo-SecureString $pw -AsPlainText -Force"
+        ]
+      }
+    }
+  ]
+}

@@ -56,7 +56,7 @@ def read_file(container, path):
 
 
 def run_step(step, out, source=None, *, network=False, source_writable=False, db=None,
-             env=None, memory="4g", cpus=2, timeout=1200):
+             env=None, memory="4g", cpus=2, timeout=1200, data=None):
     """Run one step and return its JSON result. Only clone and update get a network."""
     mounts = {out: {"bind": "/out", "mode": "rw"}}
     if source:
@@ -70,6 +70,13 @@ def run_step(step, out, source=None, *, network=False, source_writable=False, db
         mem_limit=memory, memswap_limit=memory, nano_cpus=cpus * 10**9, init=True,
         log_config=docker.types.LogConfig(type="json-file", config={"max-size": "5m", "max-file": "1"}))
     try:
+        if data is not None:
+            body, buffer = json.dumps(data).encode(), io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w") as tar:
+                info = tarfile.TarInfo("input.json")
+                info.size, info.mode = len(body), 0o444
+                tar.addfile(info, io.BytesIO(body))
+            c.put_archive("/out", buffer.getvalue())
         c.start()
         deadline = time.time() + timeout
         while True:

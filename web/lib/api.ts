@@ -2,23 +2,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Severity = "critical" | "high" | "medium" | "low";
-export type Category = "vulnerability" | "secret" | "malware" | "dependency" | "iac" | "crypto" | "quality";
+export type Category = "vulnerability" | "secret" | "malware" | "dependency" | "image" | "ai" | "iac" | "crypto" | "quality";
 export type Letter = "A" | "B" | "C" | "D" | "E" | null;
 export type Count = { category: Category; severity: Severity; n: number };
 export type Grades = {
   faces: { code: Letter; supply: Letter; quality: Letter };
-  density: number;
+  parts?: { reliability: Letter; maintainability: Letter };
+  debt_minutes?: number; debt_ratio?: number;
   gate: "passed" | "failed" | "unknown";
   conditions: { name: string; found: number }[];
 };
 export type Stats = Partial<{
   code: number; comment: number; files: number; functions: number; avg_complexity: number; complex_functions: number;
   duplication_pct: number; commits: number; contributors: number; last_commit: number; weekly_commits: number[];
+  ai_tasks: number; ai_claims: number; ai_kept: number; ai_cost: number; ai_model: string; avg_cognitive: number; test_files: number; generated_files: number; direct: number; transitive: number; scope_unknown: number;
+  unresolved_manifests: string[]; sbom_fields: Record<string, number>; sbom_components: number; bus_factor: number;
+  hotspots: { file: string; commits: number; complexity: number; authors: number; score: number }[];
+  coupling: { a: string; b: string; together: number; share: number }[]; practices: Record<string, boolean>;
   packages: number; files_scanned: number; unparsed_files: number; rule_errors: number;
-  languages: { name: string; files: number; code: number; comment: number }[];
+  languages: { name: string; files: number; code: number; comment: number; data?: boolean }[];
 }>;
 export type Repo = {
-  id: number; full_name: string; private: boolean; enabled: boolean; connected: boolean; default_branch: string | null;
+  id: number; full_name: string; private: boolean; enabled: boolean; ai: boolean; connected: boolean; default_branch: string | null;
   grades: Grades | null; stats: Stats | null; sha: string | null; branch: string | null; finished_at: string | null;
   scan_id: number | null; scan_status: "queued" | "running" | "done" | "partial" | "failed" | null;
   scan_error: string | null; scan_reason: string | null; scan_created: string | null;
@@ -29,35 +34,54 @@ export type Scan = {
   id: number; status: string; reason: string; sha: string | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null; steps: Step[];
 };
-export type RepoDetail = Repo & { categories: Count[]; boms: string[]; scans: Scan[] };
+export type RepoDetail = Repo & { categories: Count[]; boms: string[]; scans: Scan[]; measures: Measure[]; images: Image[] };
+export type Measure = { key: string; group: string; name: string; unit: string; value: number | null; state: "good" | "warn" | "bad" | "unknown"; meaning: string; target: string };
+export type Counts = Partial<Record<Severity, number>>;
+export type Image = { ref: string; file: string; line: number | null; final: boolean; status: "done" | "failed" | "skipped"; detail: string | null; counts: Counts | null; fixable: number;
+  info: { os?: string; digest?: string; size?: number; packages?: number; eol?: boolean } };
+export type Group = Record<Severity, number> & {
+  key: string; category: Category; n: number; repos: number; full_name: string; repo_id: number; files: number; file: string; title: string; package: string | null;
+  image: string | null; exploited: boolean; epss: number; fixable: number; worst: number; cwe: string | null; cwe_name: string | null; scope: string | null;
+};
+export type Package = { repo_id: number; full_name: string; ecosystem: string; name: string; version: string; scope: "direct" | "transitive" | "unknown"; dev: boolean | null; used: boolean | null;
+  path: string[]; licences: string[]; file: string; image: string; vulnerabilities: number; worst: Severity | null; places: number };
+export type Rating = { letter: Letter; bad: number };
+export type Ratings = Record<"releasability" | "code" | "supply" | "quality", Rating>;
+export type Portfolio = { id: number; name: string; description: string; parent_id: number | null; pattern: string | null; repos: number; scanned: number; code: number; ratings: Ratings };
+export type PortfolioDetail = Omit<Portfolio, "repos"> & {
+  repos: { id: number; full_name: string; grades: Grades | null; finished_at: string | null; code: number; counts: Counts }[];
+  children: { id: number; name: string; repos: number; ratings: Ratings }[]; history: (Record<keyof Ratings, Letter> & { day: string; scanned: number })[] };
+export type Standards = { owasp: { id: string; name: string; counts: Counts }[]; top25: Weakness[]; cwe: Weakness[] };
+export type Weakness = { id: string; name: string; counts: Counts; rank: number | null };
 export type Finding = {
   id: number; repo_id: number; full_name: string; category: Category; severity: Severity; rule: string; title: string;
   description: string; file: string; line: number | null; status: "open" | "ignored" | "fixed"; ignore_reason: string | null;
-  first_seen: string; sha: string | null; step: string;
+  first_seen: string; sha: string | null; step: string; weaknesses: { id: string; name: string }[]; owasp: { id: string; name: string }[];
   meta: {
     snippet?: { start: number; lines: string[] } | null; cwe?: string[]; owasp?: string[]; references?: string[];
     package?: string; version?: string; ecosystem?: string; cve?: string; fixed?: string[]; epss?: number;
     exploited?: boolean; unrated?: boolean; masked?: string; commit?: string; in_head?: boolean; occurrences?: number;
-    confidence?: string;
+    confidence?: string; scope?: string; path?: string[]; dev?: boolean | null; used?: boolean | null; image?: string; inside?: string; wont_fix?: boolean; effort?: number; fix?: string; review?: string; model?: string;
   };
 };
 export type System = {
+  ai: { ready: boolean; model?: string; host?: string; limit?: number; spent: number; calls: number };
   databases: Record<string, { ok: boolean; at: number; detail: string; good: number | null }> | null;
   worker_alive: boolean;
   github: { name: string; slug: string; url: string; owner: string } | null;
   github_sync: { at: number; repos: number } | null;
   github_error: { at: number; detail: string } | null;
 };
-export type Overview = System & { repos: Repo[]; matrix: Count[]; first: Finding[]; fixed_30d: number };
+export type Overview = System & { repos: Repo[]; matrix: Count[]; first: Group[]; fixed_30d: number };
 
 export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 export const CATEGORIES: Record<Category, string> = {
-  vulnerability: "Code vulnerabilities", secret: "Secrets", malware: "Malware", dependency: "Dependencies",
+  vulnerability: "Code vulnerabilities", secret: "Secrets", malware: "Malware", dependency: "Dependencies", image: "Container images", ai: "AI review",
   iac: "Infrastructure config", crypto: "Cryptography", quality: "Code quality",
 };
 export const STEPS: Record<string, string> = {
   clone: "Clone repository", sast: "Code and config rules", secrets: "Secrets in code and history",
-  deps: "Dependencies and SBOM", malware: "Malware", stats: "Size, complexity, duplication", cbom: "Cryptography and CBOM",
+  deps: "Dependencies and SBOM", malware: "Malware", stats: "Quality, tests and history", lint: "C, C++ and shell checks", images: "Container images", ai: "AI review", cbom: "Cryptography and CBOM",
 };
 
 export class ApiError extends Error {
@@ -116,3 +140,7 @@ export function ago(value: string | number | null | undefined) {
   const [n, unit] = s < 3600 ? [s / 60, "minute"] : s < 86400 ? [s / 3600, "hour"] : s < 86400 * 60 ? [s / 86400, "day"] : [s / 2629800, "month"];
   return `${plural(Math.floor(n as number), unit as string)} ago`;
 }
+export const compact = (n: number | undefined | null) => Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n ?? 0);
+export const listOf = (c: Counts | null | undefined) => SEVERITIES.map((s) => c?.[s] ?? 0);
+export const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+export const effort = (minutes: number) => minutes < 60 ? `${minutes} min` : minutes < 480 ? `${Math.round(minutes / 60)} h` : plural(Math.round(minutes / 480), "day");

@@ -1,0 +1,126 @@
+{
+  "rules": [
+    {
+      "id": "raw-query-interpolated",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Values become part of the query, so input can change it. Use ? and pass the values as arguments.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-89"
+        ],
+        "title": "SQL is built from text and values",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\b(rawQuery|execSQL|createNativeQuery)\\s*\\(\\s*\\\"[^\\\"]*\\$",
+      "paths": {
+        "include": [
+          "*.kt",
+          "*.kts"
+        ]
+      },
+      "examples": {
+        "ext": "kt",
+        "bad": [
+          "fun f(n:String){db.rawQuery(\"select * from u where n='$n'\", null)}"
+        ],
+        "good": [
+          "fun f(n:String){db.rawQuery(\"select * from u where n=?\", arrayOf(n))}"
+        ]
+      }
+    },
+    {
+      "id": "host-not-checked",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Any valid certificate is accepted for any host, so anyone on the network path can pose as the server.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-297"
+        ],
+        "title": "TLS host name is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "hostnameVerifier\\s*(\\(|=)?\\s*(HostnameVerifier\\s*)?\\{[^}]*->\\s*true\\s*\\}",
+      "paths": {
+        "include": [
+          "*.kt",
+          "*.kts"
+        ]
+      },
+      "examples": {
+        "ext": "kt",
+        "bad": [
+          "val c = b.hostnameVerifier { _, _ -> true }"
+        ],
+        "good": [
+          "val c = b.hostnameVerifier(strict)"
+        ]
+      }
+    },
+    {
+      "id": "global-coroutine",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "GlobalScope keeps running after its screen or request is gone, and its errors get lost. Use a scope with a lifetime.",
+      "metadata": {
+        "category": "correctness",
+        "title": "Work is started that nobody owns",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\bGlobalScope\\.(launch|async)\\b",
+      "paths": {
+        "include": [
+          "*.kt",
+          "*.kts"
+        ]
+      },
+      "examples": {
+        "ext": "kt",
+        "bad": [
+          "fun f(){GlobalScope.launch { g() }}"
+        ],
+        "good": [
+          "fun f(){scope.launch { g() }}"
+        ]
+      }
+    },
+    {
+      "id": "forced-not-null",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "Handle the empty case with ?: or ?.let.",
+      "metadata": {
+        "category": "correctness",
+        "title": "!! crashes when the value is null",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\w\\)?!!(?=[.\\s)\\],;]|$)",
+      "paths": {
+        "include": [
+          "*.kt",
+          "*.kts"
+        ]
+      },
+      "examples": {
+        "ext": "kt",
+        "bad": [
+          "fun f(a:String?){ g(a!!) }"
+        ],
+        "good": [
+          "fun f(a:String?){ g(a ?: return) }"
+        ]
+      }
+    }
+  ]
+}
