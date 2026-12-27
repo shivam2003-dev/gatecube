@@ -97,7 +97,7 @@ def semgrep_finding(r):
     confidence = str(meta.get("confidence", "")).lower()
     if confidence == "low":
         level = SEVERITIES[max(0, SEVERITIES.index(level) - 1)]
-    rule = r["check_id"].removeprefix("opt.rules.").removeprefix("tmp.")
+    rule = r["check_id"].removeprefix("opt.rules.").removeprefix("tmp.custom.").removeprefix("tmp.")
     if meta.get("category", "security") != "security":
         category = "quality"
         aspect = {"correctness": "reliability", "performance": "efficiency"}.get(meta["category"], "maintainability")
@@ -456,7 +456,26 @@ def malware():
 
 def pull():
     import pr
-    return pr.run(SRC, INPUT["base"])
+    facts = pr.run(SRC, INPUT["base"])
+    facts["patch"] = mask(facts["patch"])
+    return facts
+
+
+def mask(body):
+    """Hide secrets in a patch. Removed lines count too: they are still in the history."""
+    out = "/tmp/patch.json"
+    p = subprocess.run(["gitleaks", "stdin", "--config", "/opt/gatecube/gitleaks.toml", "--ignore-gitleaks-allow", "--report-format", "json",
+                        "--report-path", out, "--exit-code", "0", "--no-banner"], input=body, capture_output=True, text=True, timeout=300)
+    if p.returncode:
+        raise RuntimeError("The patch could not be checked for secrets")
+    for r in json.loads(Path(out).read_text() or "[]") or []:
+        if len(r.get("Secret") or "") >= 6:
+            body = body.replace(r["Secret"], "****")
+    return hide_tokens(body)
+
+
+def hide_tokens(body):
+    return TOKEN.sub(lambda m: m[0] if "/" in m[0] or "_" in m[0].strip("_") and m[0].lower() == m[0] else m[0][:4] + "****", body)
 
 
 TEXT_EXT = {".tf", ".yaml", ".yml", ".json", ".toml", ".ini", ".conf", ".sh", ".sql", ".graphql", ".proto", ".html", ".ejs", ".erb",
@@ -481,24 +500,26 @@ def snapshot():
             continue
         for v in values:
             text = text.replace(v, "****")
-        files[name] = TOKEN.sub(lambda m: m[0] if "/" in m[0] or "_" in m[0].strip("_") and m[0].lower() == m[0] else m[0][:4] + "****", text)
+        files[name] = hide_tokens(text)
         size += len(text)
     return {"files": files, "left_out": left_out}
 
 
 def apply():
     """Apply exact text replacements and return the diff. Refuses anything ambiguous."""
-    root = Path(SRC).resolve()
+    root, texts = Path(SRC).resolve(), {}
     for e in INPUT["edits"]:
         target = (root / e["path"]).resolve()
         if root not in target.parents or ".git" in target.relative_to(root).parts or not target.is_file():
             raise RuntimeError(f"The fix names a file that cannot be changed: {e['path']}")
         if "****" in e["new"]:
             raise RuntimeError("The fix touches a masked secret, so it cannot be applied automatically")
-        text = target.read_bytes().decode()
+        text = texts.get(target) or target.read_bytes().decode()
         if text.count(e["old"]) != 1:
             raise RuntimeError(f"The text to replace in {e['path']} was found {text.count(e['old'])} times, not once")
-        target.write_bytes(text.replace(e["old"], e["new"]).encode())
+        texts[target] = text.replace(e["old"], e["new"])
+    for target, text in texts.items():  # only once every edit fits
+        target.write_bytes(text.encode())
     return changes()
 
 

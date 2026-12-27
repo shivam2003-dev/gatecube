@@ -47,6 +47,7 @@ services:
       MAX_REPO_MB: ${MAX_REPO_MB:-2048}
       SCAN_RUNTIME: ${SCAN_RUNTIME:-}
       SBOM_AUTHOR: ${SBOM_AUTHOR:-Gatecube}
+      PACKAGE_CHECKS: ${PACKAGE_CHECKS:-public}
       # Only this service gets the key. The web service and the scan containers never see it.
       AI_KEY: ${OPENROUTER_KEY:-${openrouter_key:-}}
       AI_BASE_URL: ${AI_BASE_URL:-}

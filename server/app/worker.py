@@ -5,14 +5,16 @@ import signal
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from psycopg.types.json import Jsonb
 
-from . import ai, db, github, sandbox
-from .config import DB_UPDATE_HOURS, MAX_REPO_MB, POLL_MINUTES, RESCAN_HOURS, SBOM_AUTHOR
+from . import ai, db, github, registry, sandbox
+from .config import DB_UPDATE_HOURS, MAX_REPO_MB, PACKAGE_CHECKS, POLL_MINUTES, RESCAN_HOURS, SBOM_AUTHOR
 from .grade import CATEGORIES, SEVERITIES, regrade
+from .policy import DEFAULT, denied, judge_pull, read_rule
 from .standards import classify
 
 log = logging.getLogger("worker")
@@ -132,6 +134,202 @@ def run_one(scan, step, options, source, stats, data=None):
         sandbox.remove_volume(out)
 
 
+def check_packages(scan, repo):
+    """Are the packages this project asks for real? Only names leave, and by default only those of public repositories."""
+    if PACKAGE_CHECKS == "off" or repo["private"] and PACKAGE_CHECKS != "all":
+        return True
+    started = time.time()
+    set_step(scan["id"], "registry", "running")
+    try:
+        wanted = db.rows("select ecosystem, name, min(file) file, bool_and(coalesce(dev, false)) dev from packages where repo_id=%s and image='' and scope='direct' and ecosystem=any(%s) "
+                         "group by 1,2 order by 1,2 limit 500", repo["id"], list(registry.SYSTEMS))
+        with httpx.Client(timeout=15) as client, ThreadPoolExecutor(8) as pool:
+            facts = list(pool.map(lambda p: registry.lookup(client, p["ecosystem"], p["name"]), wanted))
+        found, silent = [], sum(f is None for f in facts)
+        for p, info in zip(wanted, facts):
+            for rule, severity, title, why in registry.problems(p["ecosystem"], p["name"], info) if info else []:
+                found.append({"category": "dependency", "rule": rule, "severity": severity, "file": p["file"], "title": title, "description": why, "key": p["name"],
+                              "meta": {"package": p["name"], "version": "", "scope": "direct", "dev": p["dev"], "health": True, "references": []}})
+        if wanted and silent == len(wanted):
+            raise RuntimeError("deps.dev could not be reached")
+        with db.pool.connection() as conn:
+            store(conn, repo["id"], scan["id"], "registry", clean_findings(found))
+        set_step(scan["id"], "registry", "done", time.time() - started)
+        return True
+    except Exception as exc:
+        log.warning("package check failed: %s", exc)
+        set_step(scan["id"], "registry", "failed", time.time() - started, text(exc, 500))
+        return False
+
+
+def custom_rules():
+    out = []
+    for r in db.rows("select id, name, body from rules where status='on'"):
+        rule = read_rule(r["body"])
+        out.append({**rule, "id": f"team-{r['id']}", "metadata": {"category": "maintainability", "confidence": "HIGH", **(rule.get("metadata") or {}), "title": r["name"]}})
+    return out
+
+
+def rule_job():
+    """Draft and prove custom rules. Nothing is switched on here."""
+    r = db.one("select * from rules where status in ('drafting','checking') order by id limit 1")
+    if not r:
+        return
+    problem = ""
+    try:
+        for _ in range(3 if r["status"] == "drafting" else 1):
+            if r["status"] == "drafting":
+                d = ai.draft_rule(r["wish"], problem)
+                r |= {"body": text(d["rule"], 20000), "extension": text(d["extension"], 6).lstrip(".").lower(), "bad": [text(x, 5000) for x in d["bad"][:6]], "good": [text(x, 5000) for x in d["good"][:6]]}
+                if not db.one("select 1 x from rules where name=%s", text(d["name"], 150)):
+                    db.run("update rules set name=%s where id=%s", text(d["name"], 150), r["id"])
+                db.run("update rules set body=%s, extension=%s, bad=%s, good=%s where id=%s", r["body"], r["extension"], Jsonb(r["bad"]), Jsonb(r["good"]), r["id"])
+            try:
+                rule = read_rule(r["body"])
+                out = sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
+                try:
+                    got = sandbox.run_step("rulecheck", out, memory="2g", timeout=120, data={"rule": {"severity": "WARNING", **rule, "id": "rule"}, "extension": r["extension"], "bad": r["bad"], "good": r["good"]})
+                finally:
+                    sandbox.remove_volume(out)
+                wrong = [*got["errors"], *(f"Bad example {i + 1} was not found" for i in got["missed"]), *(f"Good example {i + 1} was reported" for i in got["wrong"])]
+            except (ValueError, sandbox.StepError) as exc:
+                wrong = [str(exc)[:600]]
+            if not wrong:
+                break
+            problem = f"\n\nYour last rule was:\n{r['body']}\nIt failed on its own examples: {'; '.join(wrong)}. Repair it."
+        db.run("update rules set status=%s, result=%s where id=%s", "failed" if wrong else "off", "; ".join(wrong)[:1500], r["id"])
+    except Exception as exc:
+        log.exception("rule %s failed", r["id"])
+        db.run("update rules set status='failed', result=%s where id=%s", text(exc, 1500), r["id"])
+
+
+def probe(step, source, data):
+    out = sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
+    try:
+        return sandbox.run_step(step, out, source, data=data, **STEPS[step])
+    finally:
+        sandbox.remove_volume(out)
+
+
+def check_pull(p):
+    """Scan both sides of a pull request and keep only the difference."""
+    repo = db.one("select * from repos where id=%s", p["repo_id"])
+    if repo["size_kb"] > MAX_REPO_MB * 1024:
+        raise sandbox.StepError(f"Repository is larger than {MAX_REPO_MB} MB. Raise MAX_REPO_MB to scan it.")
+    names = [f"gatecube-{uuid.uuid4().hex}" for _ in range(3)]
+    old, new, out = map(sandbox.volume, names)
+    info, rules, failed = {"name": repo["full_name"], "author": SBOM_AUTHOR}, custom_rules(), []
+    try:
+        for side, volume in (("base", old), ("head", new)):
+            head = sandbox.run_step("clone", out, volume, network=True, source_writable=True, env=clone_env(repo), memory="2g",
+                                    data={"pull": p["number"], "base_ref": p["base_ref"], "side": side})
+        facts = sandbox.run_step("pull", out, new, memory="2g", timeout=300, data={"base": head["base"]})
+
+        def both(step):
+            try:
+                return [probe(step, v, info | {"rules": rules if step == "sast" else []}) for v in (old, new)]
+            except Exception as exc:
+                log.warning("pull request %s step %s failed: %s", p["id"], step, exc)
+                failed.append(step)
+                return [{}, {}]
+        with ThreadPoolExecutor(2) as pool:
+            sides = dict(zip(STEPS, pool.map(both, STEPS)))
+    finally:
+        for n in names:
+            sandbox.remove_volume(n)
+    clean = lambda side: {f["fingerprint"]: f for s in sides.values() for f in clean_findings(s[side].get("findings") or [])}
+    before, after = clean(0), clean(1)
+    added = [f for k, f in after.items() if k not in before]
+    key = lambda x: (x["ecosystem"], x["name"])
+    known = {key(x) for x in sides["deps"][0].get("packages") or []}
+    packages = list({key(x): x for x in sides["deps"][1].get("packages") or [] if key(x) not in known}.values())
+    direct = [x for x in packages if x["scope"] == "direct"]
+    if PACKAGE_CHECKS == "all" or PACKAGE_CHECKS == "public" and not repo["private"]:
+        with httpx.Client(timeout=15) as client:
+            for x in direct[:100]:
+                facts_of = registry.lookup(client, x["ecosystem"], x["name"])
+                added += clean_findings([{"category": "dependency", "rule": rule, "severity": level, "file": x["file"], "title": title, "description": why, "key": x["name"],
+                                          "meta": {"package": x["name"]}} for rule, level, title, why in (registry.problems(x["ecosystem"], x["name"], facts_of) if facts_of else [])])
+    wanted = DEFAULT | (db.get_setting("policy") or {})
+    result = judge_pull(added, sum(bool(denied(x["licences"], wanted["deny"])) for x in packages if not x.get("dev")), bool(facts["ai_evidence"]), wanted, failed)
+    result |= {k: facts[k] for k in ("risk", "ai_evidence", "contract_breaks", "source_files", "test_files", "commits")}
+    result |= {"files": len(facts["files"]), "failed_steps": failed, "fixed": len(before.keys() - after.keys()), "added": len(added),
+               "packages": [{k: x[k] for k in ("ecosystem", "name", "version", "scope", "licences")} for x in (direct + [x for x in packages if x["scope"] != "direct"])[:200]],
+               "findings": [{k: f[k] for k in ("category", "rule", "severity", "file", "line", "title", "description")} | {"cwe": f["meta"].obj["cwe"], "snippet": f["meta"].obj.get("snippet")}
+                            for f in sorted(added, key=lambda f: SEVERITIES.index(f["severity"]))[:200]]}
+    if repo["ai"] and ai.ready() and facts["patch"]:
+        try:
+            result["intent"] = ai.intent(repo["id"], p["title"], p["body"], facts["patch"])
+        except Exception as exc:  # advice only: the rest of the result stands without it
+            log.warning("intent check failed: %s", exc)
+    db.run("update pulls set status=%s, result=%s, head_sha=%s, error=null, finished_at=now() where id=%s", "partial" if failed else "done", Jsonb(scrub(result)), text(head["sha"], 64), p["id"])
+
+
+FIXABLE = ("vulnerability", "iac", "crypto", "quality", "ai")
+
+
+def write_fix(job):
+    """Ask for a repair, apply it to a copy, and scan again. Nothing is sent to GitHub."""
+    f = db.one("select * from findings where id=%s", job["finding_id"])
+    repo = db.one("select * from repos where id=%s", f["repo_id"])
+    source, out = (sandbox.volume(f"gatecube-{uuid.uuid4().hex}") for _ in range(2))
+    try:
+        head = sandbox.run_step("clone", out, source, network=True, source_writable=True, env=clone_env(repo), memory="2g")
+        files = sandbox.run_step("snapshot", out, source, memory="2g", timeout=600)["files"]
+        steps = sorted({"sast", f["step"]} & set(STEPS))
+        info = {"name": repo["full_name"], "author": SBOM_AUTHOR, "rules": custom_rules()}
+        tally = lambda: Counter((x["rule"], x["file"]) for s in steps for x in clean_findings(probe(s, source, info).get("findings") or []))
+        review, problem, made = ai.Review(repo["id"], None, files), "", None
+        before = tally()
+        for _ in range(2):
+            got = ai.write_fix(review, f, problem)
+            if not got or not got["edits"]:
+                raise ValueError("No repair was written. " + text((got or {}).get("explanation"), 1000))
+            try:
+                made = sandbox.run_step("apply", out, source, source_writable=True, memory="1g", timeout=120, data={"edits": got["edits"][:20]})
+                break
+            except sandbox.StepError as exc:
+                problem = f"\n\nYour last edits could not be applied: {exc}"
+        if not made:
+            raise ValueError(problem.strip())
+        after = tally()
+    finally:
+        sandbox.remove_volume(source)
+        sandbox.remove_volume(out)
+    place, worse = (f["rule"], f["file"]), [k for k in after if after[k] > before[k]]
+    checks = [{"name": "The change applies cleanly", "ok": True},
+              {"name": "The changed Python and JSON files are valid" + (": " + "; ".join(made["syntax_errors"]) if made["syntax_errors"] else ""), "ok": not made["syntax_errors"]},
+              {"name": "The scan no longer reports this finding", "ok": after[place] < before[place]} if f["category"] != "ai" else
+              {"name": "No rule can confirm that an AI finding is gone, so read the change closely", "ok": None},
+              {"name": "The scan reports nothing new" + (": " + ", ".join(f"{r} in {p}" for r, p in worse[:3]) if worse else ""), "ok": not worse},
+              {"name": "Your build and tests were not run: Gatecube never runs repository code", "ok": None}]
+    db.run("update fixes set status='ready', explanation=%s, diff=%s, checks=%s, sha=%s, model=%s, cost=%s, finished_at=now() where id=%s",
+           text(got["explanation"], 2000), text(made["diff"], 400_000), Jsonb(scrub(checks)), text(head["sha"], 64), ai.AI_MODEL, review.cost, job["id"])
+
+
+def one_job(table, work):
+    job = db.one(f"update {table} set status='running' where id=(select id from {table} where status='queued' order by id limit 1) returning *")
+    if job:
+        try:
+            work(job)
+        except Exception as exc:
+            log.exception("%s %s failed", table, job["id"])
+            db.run(f"update {table} set status='failed', error=%s, finished_at=now() where id=%s", text(exc, 1500), job["id"])
+
+
+def rule_worker():
+    """Small jobs somebody waits for: rules, repairs, pull requests."""
+    for table in ("pulls", "fixes"):
+        db.run(f"update {table} set status='queued' where status='running'")
+    while not stop.wait(2):
+        try:
+            rule_job()
+            one_job("fixes", write_fix)
+            one_job("pulls", check_pull)
+        except Exception:
+            log.exception("rule worker failed")
+
+
 MAX_IMAGES = 12
 
 
@@ -184,38 +382,75 @@ def scan_images(scan, found):
     return not failed
 
 
-def ai_review(scan, repo, sha, source, stats):
-    """Runs after the rules, so it does not repeat them. A failure here never fails the scan."""
-    last = db.one("select s.sha, s.stats from scans s join scan_steps t on t.scan_id=s.id and t.step='ai' and t.status='done' "
-                  "where s.repo_id=%s and s.id<%s order by s.id desc limit 1", repo["id"], scan["id"])
-    if last and last["sha"] == sha and last["stats"].get("ai_model") == ai.AI_MODEL:
-        stats.update({k: v for k, v in last["stats"].items() if k.startswith("ai_")})
-        return
-    started, out = time.time(), sandbox.volume(f"gatecube-{uuid.uuid4().hex}")
-    set_step(scan["id"], "ai", "running")
+def queue_review(repo_id, reason):
+    return db.run("insert into ai_reviews (repo_id, reason, model) values (%s,%s,%s) on conflict do nothing", repo_id, reason, ai.AI_MODEL)
+
+
+def ai_review(job):
+    """One AI scan, from its own fresh copy of the repository."""
+    repo = db.one("select * from repos where id=%s", job["repo_id"])
+    source, out = (sandbox.volume(f"gatecube-{uuid.uuid4().hex}") for _ in range(2))
     try:
+        head = sandbox.run_step("clone", out, source, network=True, source_writable=True, env=clone_env(repo), memory="2g")
+        sha = text(head["sha"], 64)
+        db.run("update ai_reviews set sha=%s, branch=%s where id=%s", sha, text(head["branch"], 200), job["id"])
         files = sandbox.run_step("snapshot", out, source, memory="2g", timeout=600)["files"]
-        known = [(f["file"], f["line"], c) for f in db.rows("select file, line, meta from findings where repo_id=%s and status<>'fixed' and category in ('vulnerability','iac','crypto')", repo["id"])
-                 for c in f["meta"].get("cwe") or []]
-        kept, numbers, notes = ai.examine(ai.Review(repo["id"], scan["id"], files), known)
-        with db.pool.connection() as conn:
-            store(conn, repo["id"], scan["id"], "ai", clean_findings(ai.merge(ai.carry(repo["id"], files), kept)))
-        stats.update(numbers, ai_model=ai.AI_MODEL)
-        set_step(scan["id"], "ai", "failed" if notes else "done", time.time() - started, text("; ".join(dict.fromkeys(notes)), 1500) or None)
-    except Exception as exc:
-        log.exception("scan %s AI review failed", scan["id"])
-        set_step(scan["id"], "ai", "failed", time.time() - started, text(exc, 1500))
     finally:
+        sandbox.remove_volume(source)
         sandbox.remove_volume(out)
+    known = [(f["file"], f["line"], c) for f in db.rows("select file, line, meta from findings where repo_id=%s and status<>'fixed' and category in ('vulnerability','iac','crypto')", repo["id"])
+             for c in f["meta"].get("cwe") or []]
+
+    def save(r):
+        db.run("update ai_reviews set steps=%s, summary=%s, rejected=%s, cost=%s, tokens=%s, calls=%s where id=%s",
+               Jsonb([{k: text(v, 600) for k, v in t.items()} for t in list(r.tasks)]), text(r.summary, 1500), Jsonb([scrub(x) for x in list(r.rejected)]), r.cost, r.tokens, r.calls, job["id"])
+
+    review = ai.Review(repo["id"], job["id"], files, save=save, stopped=lambda: stop.is_set() or db.one("select status from ai_reviews where id=%s", job["id"])["status"] == "stopping")
+    kept, numbers, notes = ai.examine(review, known)
+    if stop.is_set():  # the service is closing down: start over next time instead of keeping half a review
+        return
+    findings = clean_findings([{**f, "meta": {**f["meta"], "sha": sha}} for f in ai.merge(ai.carry(repo["id"], files), kept)])
+    with db.pool.connection() as conn:
+        latest = conn.execute("select max(id) id from scans where repo_id=%s", (repo["id"],)).fetchone()["id"] or 0
+        prints = [f["fingerprint"] for f in findings]
+        # Two places can report the same scan number here, so "not seen again" is decided by name, not by number.
+        store(conn, repo["id"], latest, "ai", findings)
+        conn.execute("update findings set status='fixed', fixed_at=now() where repo_id=%s and step='ai' and status='open' and fingerprint<>all(%s)", (repo["id"], prints))
+        conn.execute("update ai_reviews set status=%s, numbers=%s, fingerprints=%s, error=%s, finished_at=now() where id=%s",
+                     ("partial" if notes else "done", Jsonb(numbers), Jsonb(prints), text("; ".join(notes), 1500) or None, job["id"]))
+
+
+def reviewer():
+    """AI scans run beside the other scans, one at a time: they mostly wait for the provider."""
+    db.run("update ai_reviews set status='queued', started_at=null, steps='[]' where status in ('running','stopping')")
+    while not stop.wait(3):
+        try:
+            job = db.one("""update ai_reviews set status='running', started_at=now(), model=%s where id=
+                            (select id from ai_reviews where status='queued' order by id limit 1) returning *""", ai.AI_MODEL) if ai.ready() else None
+            if not job:
+                continue
+            log.info("AI scan %s started", job["id"])
+            try:
+                ai_review(job)
+            except Exception as exc:
+                log.exception("AI scan %s failed", job["id"])
+                db.run("update ai_reviews set status='failed', error=%s, finished_at=now() where id=%s", text(exc, 1500), job["id"])
+        except Exception:
+            log.exception("reviewer failed")
+
+
+def clone_env(repo):
+    env = {"CLONE_URL": f"https://github.com/{repo['full_name']}.git"}
+    if repo["installation_id"]:
+        env["GIT_TOKEN"] = github.installation_token(repo["installation_id"], repo["github_id"])
+    return env
 
 
 def scan_repo(scan):
     repo = db.one("select * from repos where id=%s", scan["repo_id"])
     if repo["size_kb"] > MAX_REPO_MB * 1024:
         raise sandbox.StepError(f"Repository is larger than {MAX_REPO_MB} MB. Raise MAX_REPO_MB to scan it.")
-    env = {"CLONE_URL": f"https://github.com/{repo['full_name']}.git"}
-    if repo["installation_id"]:
-        env["GIT_TOKEN"] = github.installation_token(repo["installation_id"], repo["github_id"])
+    env = clone_env(repo)
     source, out = (sandbox.volume(f"gatecube-{uuid.uuid4().hex}") for _ in range(2))
     try:
         started = time.time()
@@ -227,13 +462,12 @@ def scan_repo(scan):
             raise
         set_step(scan["id"], "clone", "done", time.time() - started)
         db.run("update scans set sha=%s, branch=%s where id=%s", text(head["sha"], 64), text(head["branch"], 200), scan["id"])
-        stats = {}
+        stats, rules = {}, custom_rules()
         with ThreadPoolExecutor(3) as pool:
             pictures = pool.submit(scan_images, scan, head.get("images") or [])
-            ok = list(pool.map(lambda s: run_one(scan, s, STEPS[s], source, stats, {"name": repo["full_name"], "author": SBOM_AUTHOR}), STEPS))
+            ok = list(pool.map(lambda s: run_one(scan, s, STEPS[s], source, stats, {"name": repo["full_name"], "author": SBOM_AUTHOR, "rules": rules if s == "sast" else []}), STEPS))
             ok.append(pictures.result())
-        if repo["ai"] and ai.ready():
-            ai_review(scan, repo, text(head["sha"], 64), source, stats)
+        check_packages(scan, repo)
     finally:
         sandbox.remove_volume(source)
         sandbox.remove_volume(out)
@@ -243,6 +477,9 @@ def scan_repo(scan):
         conn.execute("update scans set status=%s, stats=%s, finished_at=now() where id=%s",
                      ("done" if all(ok) else "partial", Jsonb(stats), scan["id"]))
         regrade(conn, scan["repo_id"])
+    if repo["ai"] and ai.ready() and not db.one("select 1 x from ai_reviews where repo_id=%s and sha=%s and model=%s and status in ('done','partial')",
+                                                repo["id"], text(head["sha"], 64), ai.AI_MODEL):
+        queue_review(repo["id"], "New commit")
 
 
 def queue(repo_id, reason):
@@ -297,6 +534,15 @@ def poll():
                 log.warning("could not read the latest commit of repo %s: %s", r["id"], exc)
 
 
+    for r in db.rows("select * from repos where enabled and connected and installation_id is not null"):
+        try:
+            for p in github.open_pulls(r):
+                if not p["draft"]:
+                    db.queue_pull(r["id"], p)
+        except httpx.HTTPError as exc:
+            log.warning("could not read the pull requests of repo %s: %s", r["id"], exc)
+
+
 def heartbeat():
     while not stop.wait(15):
         try:
@@ -339,6 +585,8 @@ def main():
     db.set_setting("worker", {"at": int(time.time())})
     threading.Thread(target=heartbeat, daemon=True).start()
     threading.Thread(target=poller, daemon=True).start()
+    threading.Thread(target=reviewer, daemon=True).start()
+    threading.Thread(target=rule_worker, daemon=True).start()
     while not stop.is_set():
         try:
             update_databases(force=bool(db.run("delete from settings where key='update_now'")))

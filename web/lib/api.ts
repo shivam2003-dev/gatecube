@@ -34,7 +34,14 @@ export type Scan = {
   id: number; status: string; reason: string; sha: string | null; error: string | null;
   created_at: string; started_at: string | null; finished_at: string | null; steps: Step[];
 };
-export type RepoDetail = Repo & { categories: Count[]; boms: string[]; scans: Scan[]; measures: Measure[]; images: Image[] };
+export type RepoDetail = Repo & { categories: Count[]; boms: string[]; scans: Scan[]; measures: Measure[]; images: Image[]; review: Review | null };
+export type Review = {
+  id: number; repo_id: number; full_name: string; private: boolean; status: "queued" | "running" | "stopping" | "done" | "partial" | "failed"; reason: string; model: string;
+  sha: string | null; branch: string | null; error: string | null; numbers: { tasks?: number; claims?: number; checked?: number; kept?: number }; cost: number; tokens: number; calls: number;
+  created_at: string; started_at: string | null; finished_at: string | null; total: number; finished: number; counts: Counts;
+};
+export type ReviewDetail = Review & { summary: string; steps: { kind: "plan" | "hunt" | "check" | "join"; title: string; status: "waiting" | "running" | "done" | "failed"; detail: string }[];
+  rejected: { title: string; cwe: string; severity: string; file: string; line: number; reason: string }[]; findings: Finding[] };
 export type Measure = { key: string; group: string; name: string; unit: string; value: number | null; state: "good" | "warn" | "bad" | "unknown"; meaning: string; target: string };
 export type Counts = Partial<Record<Severity, number>>;
 export type Image = { ref: string; file: string; line: number | null; final: boolean; status: "done" | "failed" | "skipped"; detail: string | null; counts: Counts | null; fixable: number;
@@ -61,7 +68,8 @@ export type Finding = {
     snippet?: { start: number; lines: string[] } | null; cwe?: string[]; owasp?: string[]; references?: string[];
     package?: string; version?: string; ecosystem?: string; cve?: string; fixed?: string[]; epss?: number;
     exploited?: boolean; unrated?: boolean; masked?: string; commit?: string; in_head?: boolean; occurrences?: number;
-    confidence?: string; scope?: string; path?: string[]; dev?: boolean | null; used?: boolean | null; image?: string; inside?: string; wont_fix?: boolean; effort?: number; fix?: string; review?: string; model?: string;
+    confidence?: string; scope?: string; path?: (string | { file: string; line: number; what: string })[]; dev?: boolean | null; used?: boolean | null; image?: string; inside?: string; wont_fix?: boolean; effort?: number; fix?: string; review?: string; model?: string; attack?: string; impact?: string; fixed_code?: string; quote?: string; end?: number;
+    also?: { title: string; file: string; line: number }[];
   };
 };
 export type System = {
@@ -76,12 +84,12 @@ export type Overview = System & { repos: Repo[]; matrix: Count[]; first: Group[]
 
 export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
 export const CATEGORIES: Record<Category, string> = {
-  vulnerability: "Code vulnerabilities", secret: "Secrets", malware: "Malware", dependency: "Dependencies", image: "Container images", ai: "AI review",
+  vulnerability: "Code vulnerabilities", secret: "Secrets", malware: "Malware", dependency: "Dependencies", image: "Container images", ai: "AI scans",
   iac: "Infrastructure config", crypto: "Cryptography", quality: "Code quality",
 };
 export const STEPS: Record<string, string> = {
   clone: "Clone repository", sast: "Code and config rules", secrets: "Secrets in code and history",
-  deps: "Dependencies and SBOM", malware: "Malware", stats: "Quality, tests and history", lint: "C, C++ and shell checks", images: "Container images", ai: "AI review", cbom: "Cryptography and CBOM",
+  deps: "Dependencies and SBOM", malware: "Malware", stats: "Quality, tests and history", lint: "C, C++ and shell checks", images: "Container images", cbom: "Cryptography and CBOM", registry: "Packages exist and are established",
 };
 
 export class ApiError extends Error {
@@ -144,3 +152,22 @@ export const compact = (n: number | undefined | null) => Intl.NumberFormat("en",
 export const listOf = (c: Counts | null | undefined) => SEVERITIES.map((s) => c?.[s] ?? 0);
 export const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
 export const effort = (minutes: number) => minutes < 60 ? `${minutes} min` : minutes < 480 ? `${Math.round(minutes / 60)} h` : plural(Math.round(minutes / 480), "day");
+export const took = (from: string | null, to: string | null) => {
+  if (!from) return "";
+  const s = Math.max(0, Math.round((Date.parse(to ?? new Date().toISOString()) - Date.parse(from)) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+
+export type Gate = "passed" | "failed" | "unknown";
+export type Pull = { id: number; repo_id: number; full_name: string; number: number; title: string; author: string; status: "queued" | "running" | "done" | "partial" | "failed"; error: string | null;
+  head_sha: string; finished_at: string | null; gate: Gate | null; risk: "low" | "medium" | "high" | null; added: number | null; assisted: boolean };
+export type PullDetail = Omit<Pull, "risk" | "gate" | "added" | "assisted"> & { body: string; base_ref: string; result: {
+  gate?: Gate; conditions?: { name: string; found: number }[]; risk?: { level: "low" | "medium" | "high"; reasons: string[] }; ai_evidence?: string[]; contract_breaks?: string[]; source_files?: number; test_files?: number;
+  commits?: number; files?: number; failed_steps?: string[]; fixed?: number; added?: number; packages?: { ecosystem: string; name: string; version: string; scope: string; licences: string[] }[];
+  findings?: { category: Category; rule: string; severity: Severity; file: string; line: number | null; title: string; description: string; cwe: string[]; snippet?: { start: number; lines: string[] } }[];
+  intent?: { summary: string; verdict: "matches" | "partly" | "differs" | "unclear"; missing: string[]; extra: string[]; look_at: string[]; cut: boolean } } };
+export type OpenPull = { number: number; title: string; author: string; draft: boolean; head_sha: string; updated_at: string };
+export type Fix = { status: "queued" | "running" | "ready" | "failed"; error: string | null; explanation: string; diff: string; checks: { name: string; ok: boolean | null }[]; sha: string | null; model: string | null; cost: number | null };
+export type Policy = { scope: "all" | "new"; days: number; coverage: number | null; deny: string[]; strict_ai: boolean; licences: { licence: string; n: number; repos: number; denied: boolean }[]; unstated: number };
+export type Rule = { id: number; name: string; wish: string; body: string; extension: string; bad: string[]; good: string[]; status: "drafting" | "checking" | "failed" | "off" | "on"; result: string; findings: number };
+export type Trend = { weeks: { week: string; opened: number; fixed: number }[]; judged: { ignored: number; fixed: number }; repair_days: Partial<Record<Severity, number>> };

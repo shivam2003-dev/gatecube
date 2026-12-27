@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ago, call, CATEGORIES, effort, listOf, num, plural, SEVERITIES, STEPS, sum, useApi, type Category, type Group, type Measure, type RepoDetail, type Scan, type Stats, type System } from "@/lib/api";
+import { ago, call, CATEGORIES, effort, listOf, num, plural, SEVERITIES, STEPS, sum, useApi, type Category, type Group, type Measure, type RepoDetail, type Scan, type Stats } from "@/lib/api";
 import { countOf, Cube, FACE_NAMES, gateText, isActive, LetterBox, Track } from "@/lib/cube";
 import { Findings, FixFirst, Tally } from "@/lib/findings";
 import { Icon } from "@/lib/icons";
@@ -91,31 +91,25 @@ function Quality({ r }: { r: RepoDetail }) {
   </div>;
 }
 
-function AiReview({ r, changed }: { r: RepoDetail; changed: () => void }) {
-  const { data } = useApi<System>("/system");
-  const [asking, setAsking] = useState(false), s = r.stats ?? {};
-  if (!data) return null;
-  const set = (ai: boolean) => call(`/repos/${r.id}`, "PATCH", { ai }).then(() => { setAsking(false); changed(); });
-  return <section className="panel"><div className="row between"><h2>AI review</h2>
-    {data.ai.ready && !asking && <button className="btn" aria-pressed={r.ai} onClick={() => (r.ai ? set(false) : setAsking(true))}>{r.ai ? "On" : "Turn on"}</button>}</div>
-    {!data.ai.ready ? <p className="muted">Finds flaws that rules cannot describe, such as a missing ownership check. Set a key and a model to use it. <Link href="/settings/">See settings</Link></p>
-      : asking ? <><p>The source code of this {r.private ? <strong>private</strong> : "public"} repository will be sent to {data.ai.host}, with known secrets masked. One review costs at most ${data.ai.limit}.</p>
-        <div className="row"><button className="btn primary" onClick={() => set(true)}>Send code and turn on</button><button className="btn" onClick={() => setAsking(false)}>Cancel</button></div></>
-      : r.ai && s.ai_tasks != null ? <p className="muted">{plural(s.ai_tasks, "question")} asked, {plural(s.ai_claims ?? 0, "flaw")} suspected, {num(s.ai_kept)} left after a second review tried to disprove them. Cost ${(s.ai_cost ?? 0).toFixed(2)}.</p>
-      : <p className="muted">{r.ai ? "Runs with the next scan." : "Finds flaws that rules cannot describe, such as a missing ownership check. Results are advice and never affect the gate."}</p>}
+function AiScan({ r }: { r: RepoDetail }) {
+  const v = r.review, busy = v && ["queued", "running", "stopping"].includes(v.status);
+  return <section className="panel"><div className="row between"><h2>AI scan</h2><Link className="btn" href={v ? `/ai/?id=${v.id}` : `/ai/?repo=${r.id}`}>{v ? "Open the report" : "Start an AI scan"}</Link></div>
+    {!v ? <p className="muted">Reads the code like a security reviewer and finds flaws that rules cannot describe, such as a missing ownership check.</p>
+      : busy ? <p className="muted">Running, {v.finished} of {v.total || 1} steps done.</p>
+      : <div className="row"><Tally counts={listOf(v.counts)} /><span className="muted">{sum(listOf(v.counts)) ? "" : "Nothing open. "}Scanned {ago(v.finished_at)}</span></div>}
   </section>;
 }
 
-function Summary({ r, open, changed }: { r: RepoDetail; open: (c: Category) => void; changed: () => void }) {
+function Summary({ r, open }: { r: RepoDetail; open: (c: Category) => void }) {
   const { data } = useApi<{ items: Group[] }>(`/findings/groups?repo=${r.id}&limit=6`);
   const kinds = (Object.keys(CATEGORIES) as Category[]).map((c) => ({ c, counts: SEVERITIES.map((s) => countOf(r.categories, c, s)) })), peak = Math.max(1, ...kinds.map((k) => sum(k.counts)));
   return <div className="cols">
     <section className="panel"><h2>Fix first</h2>{data && <FixFirst groups={data.items} repo={r.id} empty="Nothing to fix." />}</section>
     <div className="stack" style={{ gap: 22 }}>
-      <section className="panel"><h2>{gateText(r)}</h2><ul className="gate">{r.grades!.conditions.map((c) => <li key={c.name}><Icon name={c.found ? "cross" : "check"} size={17} color={c.found ? "var(--e)" : "var(--a)"} /><span>{c.name}{c.found > 0 && <span className="muted">, {num(c.found)} found</span>}</span></li>)}</ul></section>
+      <section className="panel"><div className="row between"><h2>{gateText(r)}</h2><a className="btn" href={`/api/repos/${r.id}/sarif`}>Download SARIF</a></div><ul className="gate">{r.grades!.conditions.map((c) => <li key={c.name}><Icon name={c.found ? "cross" : "check"} size={17} color={c.found ? "var(--e)" : "var(--a)"} /><span>{c.name}{c.found > 0 && <span className="muted">, {num(c.found)} found</span>}</span></li>)}</ul></section>
       <section className="panel"><h2>Open findings by type</h2><div className="bars">{kinds.map(({ c, counts }) => <Link key={c} href={`/repo/?id=${r.id}&tab=Findings&category=${c}`} onClick={() => open(c)} aria-label={`${CATEGORIES[c]}: ${SEVERITIES.map((s, i) => `${counts[i]} ${s}`).join(", ")}`}>
         <span className="name"><Icon name={c} size={18} />{CATEGORIES[c]}</span><Track counts={counts} width={sum(counts) / peak} /><span className="nums" style={{ textAlign: "right" }}>{num(sum(counts))}</span></Link>)}</div></section>
-      <AiReview r={r} changed={changed} />
+      <AiScan r={r} />
     </div>
   </div>;
 }
@@ -163,7 +157,7 @@ function Inner() {
       {!!failed?.length && <p className="notice">These checks failed, so the results are incomplete: {failed.map((s) => STEPS[s.step]).join(", ")}. See the scan log.</p>}
       <div className="tabs" role="tablist">{TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}</div>
       {!r.finished_at && tab !== "Scan log" ? <p className="panel">Results appear here when the first scan finishes. The scan log shows how far it is.</p> : <>
-        {tab === "Summary" && (r.grades ? <Summary key={r.finished_at} r={r} open={() => setTab("Findings")} changed={reload} /> : <p className="panel">{gateText(r)}</p>)}
+        {tab === "Summary" && (r.grades ? <Summary key={r.finished_at} r={r} open={() => setTab("Findings")}/> : <p className="panel">{gateText(r)}</p>)}
         {tab === "Findings" && <Findings key={params.toString()} repo={id} initial={new URLSearchParams(params)} version={r.finished_at ?? 0} changed={reload} />}
         {tab === "Packages" && <Inventory key={r.finished_at} r={r} />}
         {tab === "Quality" && (r.stats?.files != null ? <Quality r={r} /> : <p className="panel">Quality results appear when a scan finishes.</p>)}</>}

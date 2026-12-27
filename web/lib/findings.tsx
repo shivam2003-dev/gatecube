@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ago, call, CATEGORIES, effort, listOf, num, plural, SEVERITIES, useApi, type Category, type Finding, type Group, type Severity } from "./api";
 import { Sev, SevIcon, title as cap } from "./cube";
 import { Icon } from "./icons";
+import { Repair, Report } from "./report";
 
 const safe = (u: string) => /^https:\/\//.test(u);
 const PAGE = 30;
@@ -25,7 +26,8 @@ function Detail({ f, changed }: { f: Finding; changed: () => void }) {
   if ((f.category === "dependency" || f.category === "image") && m.package) {
     facts.push(["Installed", `${m.package} ${m.version}`]);
     facts.push(["Fixed in", m.fixed?.length ? m.fixed.join(", ") : m.wont_fix ? "The maker of this system will not fix it" : "No fixed version yet"]);
-    if (m.path?.length) facts.push(["Comes in through", <span key="p">{m.path.join(" > ")}. Update {m.path[0].replace(/@[^@]*$/, "")} first.</span>]);
+    const via = (m.path ?? []).filter((p) => typeof p === "string");
+    if (via.length) facts.push(["Comes in through", <span key="p">{via.join(" > ")}. Update {via[0].replace(/@[^@]*$/, "")} first.</span>]);
     else if (m.scope === "direct") facts.push(["Comes in through", "Your own project file"]);
     if (m.used === false) facts.push(["Used", "No import of this package was found in the code"]);
     if (m.dev) facts.push(["Scope", "Development only"]);
@@ -41,11 +43,10 @@ function Detail({ f, changed }: { f: Finding; changed: () => void }) {
   if (f.weaknesses.length) facts.push(["Weakness", <span key="w">{f.weaknesses.map((w) => <a key={w.id} style={{ display: "block" }} href={`https://cwe.mitre.org/data/definitions/${w.id.slice(4)}.html`} target="_blank" rel="noreferrer">{w.id}: {w.name}</a>)}</span>]);
   if (f.owasp.length) facts.push(["OWASP Top 10", f.owasp.map((o) => `${o.id.slice(0, 3)} ${o.name}`).join(", ")]);
   if (m.effort && f.category === "quality") facts.push(["Time to fix", `About ${effort(m.effort)}`]);
-  if (f.category === "ai") {
-    facts.push(["How to fix it", m.fix], ["Second review", m.review], ["Found by", `${m.model}. AI can be wrong, so read the code before you act. It never affects the gate.`]);
-  } else if (m.confidence) facts.push(["Rule confidence", m.confidence]);
+  if (f.category !== "ai" && m.confidence) facts.push(["Rule confidence", m.confidence]);
   facts.push(["Rule", <code key="r">{f.rule}</code>], ["First seen", ago(f.first_seen)]);
   if (f.ignore_reason) facts.push(["Ignored because", f.ignore_reason]);
+  if (f.category === "ai") return <div className="detail"><Report f={f} changed={changed} /></div>;
   return (
     <div className="detail">
       {f.description && <p>{f.description}</p>}
@@ -72,6 +73,7 @@ function Detail({ f, changed }: { f: Finding; changed: () => void }) {
         </form>
       )}
       {error && <p role="alert">{error}</p>}
+      {f.status === "open" && <Repair f={f} />}
     </div>
   );
 }

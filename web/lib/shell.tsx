@@ -8,7 +8,7 @@ import { Icon, type IconName } from "./icons";
 
 const LINKS: [string, string, IconName][] = [
   ["/", "Overview", "overview"], ["/portfolios/", "Portfolios", "portfolios"], ["/repositories/", "Repositories", "repositories"],
-  ["/findings/", "Findings", "findings"], ["/packages/", "Packages", "dependency"], ["/standards/", "Standards", "standards"], ["/settings/", "Settings", "settings"]];
+  ["/findings/", "Findings", "findings"], ["/ai/", "AI scans", "ai"], ["/pulls/", "Pull requests", "pull"], ["/packages/", "Packages", "dependency"], ["/standards/", "Standards", "standards"], ["/policy/", "Policy", "policy"], ["/settings/", "Settings", "settings"]];
 const PARENT: Record<string, string> = { "/repo/": "/repositories/", "/portfolio/": "/portfolios/" };
 
 function flipTheme() {
@@ -88,6 +88,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <div className="foot">
           {data && <Working data={data} />}
           <div className="tools">
+            <a href="/docs/" title="Manual"><Icon name="book" size={18} /><span className="sr">Manual</span></a>
             <button onClick={flipTheme} title="Switch theme"><Icon name="sun" size={18} /><span className="sr">Switch theme</span></button>
             <button onClick={() => call("/logout", "POST").finally(() => setSignedIn(false))} title="Sign out"><Icon name="exit" size={18} /><span className="sr">Sign out</span></button>
           </div>

@@ -46,15 +46,25 @@ product and rate each group.
 
 How many rules a language has differs a lot. Python, JavaScript, TypeScript and Java have more than a hundred, Swift, Dart and PL/SQL fewer than ten.
 
-### AI review
+### AI scans
 
-Off until you set `OPENROUTER_KEY` and `AI_MODEL` in `.env`, and then only for repositories where you turn it on. The model plans the
-review, looks for flaws one question at a time, and a second independent pass tries to disprove each one. A finding is kept
-only if the code it quotes is really in the file. AI findings are advice: they never change a rating or the gate.
+Off until you set `OPENROUTER_KEY` and `AI_MODEL` in `.env`. Start one under **AI scans**. The model plans the review, looks for
+flaws one question at a time, and a second independent pass tries to disprove each one. A finding is kept only if the code it
+quotes is really in the file, and the page shows what was ruled out and why. It can also write a repair, which Gatecube applies
+to a copy and scans again. AI findings are advice: they never change a rating or the gate.
 
 - It sends source code to the provider, with known secrets masked. Through OpenRouter, Gatecube asks for providers that do not keep the data.
 - For a model on your own machine, set `AI_BASE_URL` to any service with the OpenAI chat completions format.
-- `AI_MAX_USD` caps one review. Every request is logged with its purpose, size and cost, without its content.
+- `AI_MAX_USD` caps one scan. Every request is logged with its purpose, size and cost, without its content.
+
+### Pull requests, policy and agents
+
+- **Pull requests** are judged only by what they add: findings, secrets, packages that do not exist, licences.
+- **Policy** sets the gate: all findings or only new ones, coverage, denied licences, and your own rules in plain words.
+- **Coding agents** connect over MCP and can check a package before they add it. **Builds** read the gate and send coverage.
+
+The full manual is in [`docs/`](docs/index.md), and the running product serves it at `/docs/`. It includes
+[what code quality means](docs/know/code-quality.md) and [where it is going](docs/know/future.md).
 
 The quality gate fails on malware, critical or high secrets, critical code, config or dependency findings, and critical image findings that have a fix. If a
 check fails to run, the gate says "not decided" instead of passing.

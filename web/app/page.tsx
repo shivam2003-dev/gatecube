@@ -5,6 +5,7 @@ import { ago, CATEGORIES, num, plural, SEVERITIES, useApi, type Category, type O
 import { countOf, Cube, gateText, isActive, Scene, Sev, Track } from "@/lib/cube";
 import { FixFirst } from "@/lib/findings";
 import { Icon } from "@/lib/icons";
+import { Trends } from "@/lib/trends";
 
 const badness = (r: Repo) =>
   !r.grades ? -1 : (r.grades.gate === "failed" ? 1e6 : 0) + (r.counts.critical ?? 0) * 1e3 + (r.counts.high ?? 0);
@@ -65,6 +66,7 @@ export default function Page() {
             <div className="legend">{SEVERITIES.map((s) => <Sev key={s} level={s} n={countOf(data.matrix, category, s)} />)}<span className="small muted">{category ? CATEGORIES[category] : "All types"}</span></div>
           </section>
       </div>
+      <Trends />
     </>
   );
 }

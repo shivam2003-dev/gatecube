@@ -31,6 +31,14 @@ def run(sql, *args):
         return c.execute(sql, args).rowcount
 
 
+def queue_pull(repo_id, p, again=False):
+    """Queue a check, unless this exact commit was checked already."""
+    return one("""insert into pulls (repo_id, number, title, body, author, base_ref, head_sha) values (%s,%s,%s,%s,%s,%s,%s)
+        on conflict (repo_id, number) do update set title=excluded.title, body=excluded.body, base_ref=excluded.base_ref, head_sha=excluded.head_sha, status='queued', error=null, created_at=now()
+        where pulls.status not in ('queued','running') and (%s or pulls.head_sha<>excluded.head_sha) returning id""",
+        repo_id, *(p[k] for k in ("number", "title", "body", "author", "base_ref", "head_sha")), again)
+
+
 def get_setting(key):
     row = one("select value from settings where key=%s", key)
     return row["value"] if row else None

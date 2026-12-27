@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ago, call, num, plural, useApi, type System } from "@/lib/api";
+import { Copy } from "@/lib/report";
 
 const DATABASES: Record<string, string> = {
   vulnerabilities: "Known vulnerabilities (Grype)", malicious_packages: "Malicious packages (OpenSSF, through OSV)",
@@ -68,10 +69,11 @@ export default function Page() {
         </form>
       </section>
       <section className="panel">
-        <h2>AI review</h2>
-        {data.ai.ready ? <p>Uses {data.ai.model} through {data.ai.host}. One review costs at most ${data.ai.limit}. The last 30 days cost ${data.ai.spent.toFixed(2)} for {plural(data.ai.calls, "request")}. Turn it on for each repository on its Summary page.</p>
+        <h2>AI scans</h2>
+        {data.ai.ready ? <p>Uses {data.ai.model} through {data.ai.host}. One scan costs at most ${data.ai.limit}. The last 30 days cost ${data.ai.spent.toFixed(2)} for {plural(data.ai.calls, "request")}. <Link href="/ai/">Open AI scans</Link></p>
           : <p style={{ maxWidth: "70ch" }}>Not set up. Put OPENROUTER_KEY and AI_MODEL in the .env file, then run <code>docker compose up -d</code>. For a model on your own machine, set AI_BASE_URL too.</p>}
       </section>
+      <Tokens />
       <section className="panel">
         <div className="row between"><h2>Security databases</h2>
           <button className="btn" onClick={() => attempt(async () => { await call("/system/update-databases", "POST"); return { text: "The databases will update after the current scan. This takes a few minutes." }; })}>Update now</button></div>
@@ -84,4 +86,26 @@ export default function Page() {
       </section>
     </>
   );
+}
+
+type Token = { id: number; name: string; write: boolean; created_at: string; used_at: string | null };
+
+function Tokens() {
+  const { data, reload } = useApi<Token[]>("/tokens");
+  const [name, setName] = useState(""), [write, setWrite] = useState(false), [fresh, setFresh] = useState(""), [error, setError] = useState("");
+  const [removing, setRemoving] = useState(0);
+  const here = typeof location === "undefined" ? "" : location.origin;
+  const setup = `claude mcp add --transport http gatecube ${here}/api/mcp --header "Authorization: Bearer ${fresh || "TOKEN"}"`;
+  return <section className="panel">
+    <h2>Coding agents and builds</h2>
+    <p style={{ maxWidth: "76ch" }}>Coding agents connect over MCP and can check a package before adding it, read findings and see the gate. Builds use the same tokens to read the gate and to send coverage.</p>
+    <form className="row" onSubmit={(e) => { e.preventDefault(); call<{ token: string }>("/tokens", "POST", { name, write }).then((t) => { setFresh(t.token); setName(""); reload(); }, (x) => setError(x.message)); }}>
+      <input className="input" required maxLength={100} aria-label="Name of the token" placeholder="Name, for example build server" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: "0 1 300px" }} />
+      <label className="check"><input type="checkbox" checked={write} onChange={(e) => setWrite(e.target.checked)} />May start scans and send reports</label>
+      <button className="btn">Create token</button></form>
+    {error && <p role="alert">{error}</p>}
+    {fresh && <div className="notice"><p>Copy this token now. It is not shown again.</p><p><code className="wrap">{fresh}</code></p><div className="row"><Copy text={() => fresh}>Copy token</Copy><Copy text={() => setup}>Copy command for Claude Code</Copy></div></div>}
+    {!!data?.length && <div style={{ overflowX: "auto" }}><table><thead><tr><th scope="col">Token</th><th scope="col">Access</th><th scope="col">Last used</th><th /></tr></thead><tbody>{data.map((t) => <tr key={t.id}><th scope="row">{t.name}</th><td>{t.write ? "Read, start scans, send reports" : "Read"}</td><td>{t.used_at ? ago(t.used_at) : "Never"}</td>
+      <td className="n">{removing === t.id ? <button className="btn" onClick={() => call(`/tokens/${t.id}`, "DELETE").then(reload)}>Yes, remove</button> : <button className="btn" onClick={() => setRemoving(t.id)}>Remove</button>}</td></tr>)}</tbody></table></div>}
+  </section>;
 }

@@ -1,6 +1,8 @@
+import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -13,11 +15,13 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import db, github, measures, standards
+from . import db, github, mcp, measures, policy, reports, standards
 from .config import PUBLIC_URL, SECRET_KEY, need
 from .grade import average, regrade, releasability
 
@@ -59,7 +63,23 @@ async def github_down(_, exc):
     return JSONResponse({"detail": text.get(code, "Could not reach GitHub. Try again.")}, 502)
 
 
+# What a token may do besides reading. Settings, tokens, GitHub and triage stay with people.
+TOKEN_READ = re.compile(r"^/api/(overview|repos(/\d+(/(sbom|cbom|sarif))?)?|findings(/groups)?|packages|standards|portfolios(/\d+)?|gate|duplicates|trend|pulls(/\d+)?)$")
+TOKEN_WRITE = re.compile(r"^/api/(repos/\d+/scan|coverage|mutation|pulls)$")
+
+
 def signed_in(request: Request):
+    bearer = request.headers.get("authorization", "")
+    if bearer.lower().startswith("bearer "):
+        row = db.one("update tokens set used_at=now() where hash=%s returning write", hashlib.sha256(bearer[7:].strip().encode()).hexdigest())
+        if not row:
+            raise HTTPException(401, "This token does not exist, or was removed")
+        path = request.url.path
+        if not (path == "/api/mcp" or request.method == "GET" and TOKEN_READ.match(path) or request.method == "POST" and row["write"] and TOKEN_WRITE.match(path)):
+            raise HTTPException(403, "This token may not do that")
+        request.state.write = row["write"]
+        return
+    request.state.write = True
     if not request.session.get("user"):
         raise HTTPException(401, "Sign in first")
     # Browsers cannot add this header from another site without a CORS preflight, which is never granted.
@@ -180,11 +200,13 @@ def repo_detail(repo_id: int):
                                     where repo_id=%s and status='open' group by 1,2""", repo_id)
     aspects = {r["aspect"]: r["n"] for r in db.rows("""select meta->>'aspect' aspect, count(*) n from findings
         where repo_id=%s and status='open' and category='quality' group by 1""", repo_id)}
-    repo["measures"] = measures.judge(repo["stats"], repo["grades"], aspects, {})
+    sent = db.one("select coverage, mutation from repos where id=%s", repo_id)
+    repo["measures"] = measures.judge(repo["stats"], repo["grades"], aspects, {k: v["pct"] for k, v in sent.items() if v})
     repo["images"] = db.rows("""select i.*, (select jsonb_object_agg(severity, n) from (select severity, count(*) n from findings
         where repo_id=i.repo_id and category='image' and status='open' and meta->>'image'=i.ref group by 1) x) counts,
         (select count(*) from findings where repo_id=i.repo_id and category='image' and status='open' and meta->>'image'=i.ref
          and jsonb_array_length(meta->'fixed')>0) fixable from images i where repo_id=%s order by status, ref""", repo_id)
+    repo["review"] = db.one(REVIEWS + " where v.repo_id=%s order by v.id desc limit 1", repo_id)
     repo["boms"] = [r["kind"] for r in db.rows("select kind from boms where repo_id=%s", repo_id)]
     repo["scans"] = db.rows("""select s.id, s.status, s.reason, s.sha, s.error, s.created_at, s.started_at, s.finished_at,
         coalesce((select jsonb_agg(to_jsonb(t) - 'scan_id' order by t.step) from scan_steps t where scan_id=s.id), '[]') steps
@@ -215,7 +237,12 @@ def scan(repo_id: int):
 
 
 @api.get("/repos/{repo_id}/{kind}")
-def bom(repo_id: int, kind: Literal["sbom", "cbom"]):
+def bom(repo_id: int, kind: Literal["sbom", "cbom", "sarif"]):
+    if kind == "sarif":
+        repo = repo_or_404(repo_id)
+        found = db.rows("select * from findings where repo_id=%s and status='open' and category<>'image' order by id", repo_id)
+        return JSONResponse(reports.sarif(found, repo["sha"]), media_type="application/sarif+json",
+                            headers={"Content-Disposition": f'attachment; filename="{repo["full_name"].replace("/", "-")}.sarif"'})
     row = db.one("select content, full_name from boms join repos on repos.id=repo_id where repo_id=%s and kind=%s", repo_id, kind)
     if not row:
         raise HTTPException(404, "Not created yet. Run a scan first.")
@@ -416,17 +443,21 @@ def filters(repo: int | None = None, category: str | None = None, severity: str 
     return " from findings f join repos r on r.id=f.repo_id where " + " and ".join(where), args
 
 
+def detail(f):
+    names = {o["id"]: o["name"] for o in standards.OWASP}
+    f["sha"] = f["meta"].get("sha") or f["sha"]
+    f["weaknesses"] = [{"id": c, "name": standards.CWE.get(int(c[4:]), "")} for c in f["meta"].get("cwe") or [] if c.startswith("CWE-")]
+    f["owasp"] = [{"id": o, "name": names[o]} for o in f["meta"].get("owasp") or [] if o in names]
+    return f
+
+
 @api.get("/findings")
 def findings(chosen=Depends(filters), offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
     base, args = chosen
     items = db.rows(f"""select f.*, r.full_name, (select sha from scans where id=f.last_scan) sha {base}
                 order by {RANK}, coalesce((f.meta->>'exploited')::bool, false) desc,
                   coalesce((f.meta->>'epss')::float, 0) desc, f.id limit %s offset %s""", *args, limit, offset)
-    names = {o["id"]: o["name"] for o in standards.OWASP}
-    for f in items:
-        f["weaknesses"] = [{"id": c, "name": standards.CWE.get(int(c[4:]), "")} for c in f["meta"].get("cwe") or [] if c.startswith("CWE-")]
-        f["owasp"] = [{"id": o, "name": names[o]} for o in f["meta"].get("owasp") or [] if o in names]
-    return {"total": db.one("select count(*) n" + base, *args)["n"], "items": items}
+    return {"total": db.one("select count(*) n" + base, *args)["n"], "items": [detail(f) for f in items]}
 
 
 def group_rows(base, args, offset, limit):
@@ -448,10 +479,317 @@ def group_rows(base, args, offset, limit):
     return rows
 
 
+# ---------- for builds and agents ----------
+
+def named(name):
+    row = db.one("select id from repos where lower(full_name)=lower(%s)", name)
+    if not row:
+        raise HTTPException(404, f"Gatecube does not know the repository {name}")
+    return row["id"]
+
+
+@api.get("/gate")
+def gate(repo: str = Query(max_length=300), pull: int | None = None):
+    """For a build: curl it and stop when "gate" is not "passed". While a pull request is being checked, "gate" is "pending"."""
+    repo_id = named(repo)
+    if pull:
+        p = db.one("select status, head_sha, error, result from pulls where repo_id=%s and number=%s", repo_id, pull)
+        if not p:
+            raise HTTPException(404, "This pull request was not checked")
+        state = "pending" if p["status"] in ("queued", "running") else "unknown" if p["status"] == "failed" else p["result"]["gate"]
+        return {"repository": repo, "pull": pull, "commit": p["head_sha"], "gate": state, "error": p["error"], "failing": [c for c in p["result"].get("conditions", []) if c["found"]] if state == "failed" else []}
+    return mcp.call("quality_gate", {"repository": repo}, False)
+
+
+@api.post("/coverage")
+async def coverage(request: Request, repo: str = Query(max_length=300), sha: str = Query("", max_length=64)):
+    """Body: an LCOV, Cobertura or JaCoCo report."""
+    return await run_in_threadpool(save_report, "coverage", repo, sha, await upload(request))
+
+
+@api.post("/mutation")
+async def mutation(request: Request, repo: str = Query(max_length=300), sha: str = Query("", max_length=64)):
+    """Body: a Stryker JSON or PIT XML report."""
+    return await run_in_threadpool(save_report, "mutation", repo, sha, await upload(request))
+
+
+async def upload(request):
+    body = bytearray()
+    async for part in request.stream():
+        body += part
+        if len(body) > 50_000_000:
+            raise HTTPException(413, "The report is larger than 50 MB")
+    return body.decode(errors="replace")
+
+
+def save_report(kind: Literal["coverage", "mutation"], repo, sha, body):
+    repo_id = named(repo)
+    try:
+        hit, total = getattr(reports, kind)(body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if not total:
+        raise HTTPException(422, "The report is empty, or in a format Gatecube does not know")
+    result = {"pct": round(100 * hit / total, 1), "hit": hit, "total": total, "sha": sha, "at": time.time()}
+    with db.pool.connection() as conn:
+        conn.execute(f"update repos set {kind}=%s where id=%s", (Jsonb(result), repo_id))
+        regrade(conn, repo_id)
+    return result
+
+
+# ---------- pull requests and repairs ----------
+
+@api.get("/pulls")
+def pulls(repo: int | None = None):
+    return db.rows("""select p.id, p.repo_id, r.full_name, p.number, p.title, p.author, p.status, p.error, p.head_sha, p.finished_at, p.result->>'gate' gate,
+        p.result->'risk'->>'level' risk, (p.result->>'added')::int added, jsonb_array_length(coalesce(p.result->'ai_evidence', '[]')) > 0 assisted
+        from pulls p join repos r on r.id=p.repo_id""" + (" where p.repo_id=%s" if repo else "") + " order by p.created_at desc limit 200", *([repo] if repo else []))
+
+
+def github_repo(repo_id):
+    row = db.one("select * from repos where id=%s and connected", repo_id)
+    if not row:
+        raise HTTPException(404, "Repository not found")
+    return row
+
+
+@api.get("/pulls/open/{repo_id}")
+def open_pulls(repo_id: int):
+    return [{k: v for k, v in p.items() if k != "body"} for p in github.open_pulls(github_repo(repo_id))]
+
+
+class Pull(BaseModel):
+    repo: str = Field(max_length=300)
+    number: int = Field(ge=1)
+
+
+@api.post("/pulls")
+def check_pull(body: Pull):
+    repo = github_repo(named(body.repo))
+    found = next((p for p in github.open_pulls(repo) if p["number"] == body.number), None)
+    if not found:
+        raise HTTPException(404, "This is not one of the 50 newest open pull requests")
+    db.queue_pull(repo["id"], found, True)
+    return db.one("select id from pulls where repo_id=%s and number=%s", repo["id"], body.number)
+
+
+@api.get("/pulls/{pull_id}")
+def pull(pull_id: int):
+    row = db.one("select p.*, r.full_name from pulls p join repos r on r.id=p.repo_id where p.id=%s", pull_id)
+    if not row:
+        raise HTTPException(404, "This pull request was not checked")
+    return row
+
+
+@api.get("/findings/{finding_id}/fix")
+def get_fix(finding_id: int):
+    return db.one("select * from fixes where finding_id=%s", finding_id)
+
+
+@api.post("/findings/{finding_id}/fix")
+def ask_fix(finding_id: int):
+    if not (db.get_setting("ai") or {}).get("ready"):
+        raise HTTPException(409, "This needs an AI model. Set OPENROUTER_KEY and AI_MODEL in .env first.")
+    f = db.one("select category from findings where id=%s and status='open'", finding_id)
+    if not f or f["category"] not in ("vulnerability", "iac", "crypto", "quality", "ai"):
+        raise HTTPException(409, "Gatecube writes repairs only for open findings in code and configuration")
+    db.run("insert into fixes (finding_id) values (%s) on conflict (finding_id) do update set status='queued', error=null where fixes.status in ('ready','failed')", finding_id)
+    return {"ok": True}
+
+
+@api.post("/mcp")
+async def mcp_endpoint(request: Request):
+    try:
+        message = await request.json()
+    except ValueError:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Not JSON"}}, 400)
+    reply = await run_in_threadpool(mcp.handle, message, request.state.write)
+    return JSONResponse(json.loads(json.dumps(reply, default=str))) if reply else Response(status_code=202)
+
+
+class Token(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    write: bool = False
+
+
+@api.get("/tokens")
+def tokens():
+    return db.rows("select id, name, write, created_at, used_at from tokens order by id")
+
+
+@api.post("/tokens")
+def new_token(body: Token):
+    value = "gc_" + secrets.token_urlsafe(32)
+    db.run("insert into tokens (name, hash, write) values (%s,%s,%s)", body.name.strip(), hashlib.sha256(value.encode()).hexdigest(), body.write)
+    return {"token": value}
+
+
+@api.delete("/tokens/{token_id}")
+def drop_token(token_id: int):
+    db.run("delete from tokens where id=%s", token_id)
+    return {"ok": True}
+
+
+# ---------- gate policy and custom rules ----------
+
+class Policy(BaseModel):
+    scope: Literal["all", "new"] = "all"
+    days: int = Field(30, ge=1, le=365)
+    coverage: int | None = Field(None, ge=1, le=100)
+    deny: list[str] = Field([], max_length=100)
+    strict_ai: bool = False
+
+
+@api.get("/policy")
+def get_policy():
+    used = db.rows("select l licence, count(*) n, count(distinct repo_id) repos from packages, jsonb_array_elements_text(licences) l where image='' group by 1 order by 2 desc limit 200")
+    now = policy.DEFAULT | (db.get_setting("policy") or {})
+    return {**now, "licences": [{**u, "denied": bool(policy.denied([u["licence"]], now["deny"]))} for u in used],
+            "unstated": db.one("select count(*) n from packages where image='' and licences='[]'")["n"]}
+
+
+@api.put("/policy")
+def set_policy(body: Policy):
+    body.deny = [d.strip() for d in body.deny if d.strip()]
+    db.set_setting("policy", body.model_dump())
+    with db.pool.connection() as conn:
+        for r in conn.execute("select id from repos").fetchall():
+            regrade(conn, r["id"])
+    return {"ok": True}
+
+
+class Wish(BaseModel):
+    wish: str = Field(min_length=10, max_length=2000)
+
+
+class Rule(BaseModel):
+    name: str = Field(min_length=1, max_length=150)
+    body: str = Field(min_length=1, max_length=20000)
+    extension: str = Field(pattern=r"^[a-z0-9]{1,6}$")
+    bad: list[str] = Field(min_length=1, max_length=10)
+    good: list[str] = Field(min_length=1, max_length=10)
+
+
+@api.get("/rules")
+def rules():
+    return db.rows("select r.*, (select count(*) from findings where rule='team-' || r.id and status='open') findings from rules r order by id desc")
+
+
+@api.post("/rules/draft")
+def draft_rule(body: Wish):
+    if not (db.get_setting("ai") or {}).get("ready"):
+        raise HTTPException(409, "Drafting needs an AI model. Set OPENROUTER_KEY and AI_MODEL in .env, or write the rule yourself.")
+    return db.one("insert into rules (name, wish, status) values (%s,%s,'drafting') returning id", f"{body.wish.strip()[:110]} ({secrets.token_hex(2)})", body.wish)
+
+
+def rule_values(body):
+    try:
+        policy.read_rule(body.body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return body.name.strip(), body.body, body.extension, Jsonb(body.bad), Jsonb(body.good)
+
+
+@api.post("/rules")
+def add_rule(body: Rule):
+    try:
+        return db.one("insert into rules (name, body, extension, bad, good) values (%s,%s,%s,%s,%s) returning id", *rule_values(body))
+    except UniqueViolation:
+        raise HTTPException(409, "There is already a rule with this name")
+
+
+@api.put("/rules/{rule_id}")
+def change_rule(rule_id: int, body: Rule):
+    try:
+        db.run("update rules set name=%s, body=%s, extension=%s, bad=%s, good=%s, status='checking', result='' where id=%s", *rule_values(body), rule_id)
+    except UniqueViolation:
+        raise HTTPException(409, "There is already a rule with this name")
+    return {"id": rule_id}
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+@api.post("/rules/{rule_id}/switch")
+def switch_rule(rule_id: int, body: Switch):
+    if not db.run("update rules set status=%s where id=%s and status in ('on','off')", "on" if body.on else "off", rule_id):
+        raise HTTPException(409, "Only a rule that passed its own examples can be switched on")
+    return {"ok": True}
+
+
+@api.delete("/rules/{rule_id}")
+def drop_rule(rule_id: int):
+    db.run("delete from rules where id=%s", rule_id)
+    return {"ok": True}
+
+
+@api.get("/trend")
+def trend(repo: int | None = None):
+    """Findings that appeared and disappeared in each of the last 12 weeks, and how long repairs take."""
+    only, args = (" and repo_id=%s", [repo]) if repo else ("", [])
+    weeks = db.rows(f"""select w::date week, (select count(*) from findings where first_seen >= w and first_seen < w + interval '7 days'{only}) opened,
+        (select count(*) from findings where fixed_at >= w and fixed_at < w + interval '7 days'{only}) fixed
+        from generate_series(date_trunc('week', now()) - interval '11 weeks', date_trunc('week', now()), interval '1 week') w order by 1""", *args, *args)
+    speed = db.rows(f"""select severity, round((extract(epoch from percentile_cont(0.5) within group (order by fixed_at - first_seen)) / 86400)::numeric, 1)::float days, count(*) n
+        from findings where status='fixed' and fixed_at > now() - interval '90 days'{only} group by 1""", *args)
+    judged = db.one(f"select count(*) filter (where status='ignored') ignored, count(*) filter (where status='fixed') fixed from findings where true{only}", *args)
+    return {"weeks": weeks, "judged": judged, "repair_days": {r["severity"]: r["days"] for r in speed}}
+
+
 @api.get("/findings/groups")
 def finding_groups(chosen=Depends(filters), offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100)):
     rows = group_rows(*chosen, offset, limit)
     return {"total": rows[0]["total"] if rows else 0, "findings": rows[0]["findings"] if rows else 0, "items": rows}
+
+
+# ---------- AI scans ----------
+
+REVIEWS = """select v.id, v.repo_id, r.full_name, r.private, v.status, v.reason, v.model, v.sha, v.branch, v.error, v.numbers, v.cost, v.tokens, v.calls, v.created_at,
+    v.started_at, v.finished_at, jsonb_array_length(v.steps) total, (select count(*) from jsonb_array_elements(v.steps) s where s->>'status' in ('done','failed')) finished,
+    coalesce((select jsonb_object_agg(severity, n) from (select severity, count(*) n from findings f where f.repo_id=v.repo_id and f.status='open'
+      and v.fingerprints ? f.fingerprint group by 1) x), '{}') counts from ai_reviews v join repos r on r.id=v.repo_id"""
+
+
+@api.get("/ai/reviews")
+def ai_reviews(repo: int | None = None):
+    return db.rows(REVIEWS + (" where v.repo_id=%s" if repo else "") + " order by v.id desc limit 100", *([repo] if repo else []))
+
+
+class Start(BaseModel):
+    repo_id: int
+
+
+@api.post("/ai/reviews")
+def start_review(body: Start):
+    ai = db.get_setting("ai") or {}
+    if not ai.get("ready"):
+        raise HTTPException(409, "Set OPENROUTER_KEY and AI_MODEL in .env first, then run docker compose up -d")
+    if not repo_or_404(body.repo_id)["connected"]:
+        raise HTTPException(409, "GitHub no longer gives access to this repository")
+    row = db.one("insert into ai_reviews (repo_id, model) values (%s,%s) on conflict do nothing returning id", body.repo_id, ai["model"])
+    if not row:
+        raise HTTPException(409, "An AI scan of this repository is already waiting or running")
+    return row
+
+
+@api.get("/ai/reviews/{review_id}")
+def ai_review(review_id: int):
+    review = db.one(REVIEWS + " where v.id=%s", review_id)
+    if not review:
+        raise HTTPException(404, "There is no such AI scan")
+    review |= db.one("select summary, steps, rejected, fingerprints from ai_reviews where id=%s", review_id)
+    prints = review.pop("fingerprints")
+    review["findings"] = [detail(f) for f in db.rows(f"""select f.*, r.full_name, null sha from findings f join repos r on r.id=f.repo_id
+        where f.repo_id=%s and f.fingerprint=any(%s) order by {RANK}, f.file, f.line""", review["repo_id"], prints)]
+    return review
+
+
+@api.post("/ai/reviews/{review_id}/stop")
+def stop_review(review_id: int):
+    db.run("delete from ai_reviews where id=%s and status='queued'", review_id)
+    db.run("update ai_reviews set status='stopping' where id=%s and status='running'", review_id)
+    return {"ok": True}
 
 
 @api.get("/standards")

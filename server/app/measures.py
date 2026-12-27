@@ -24,7 +24,7 @@ CATALOG = [
     ("coverage", "Tests", "Line coverage", "%", (80, 60), True,
      "Lines that ran during the tests. Your build has to send a report: Gatecube does not run your code.", "80% on new code is the usual gate."),
     ("mutation", "Tests", "Injected bugs the tests caught", "%", (80, 60), True,
-     "Gatecube changes one line at a time and runs the tests. A change nobody notices is a line that is run but not checked.", "80% or more."),
+     "A mutation tool changes one line at a time and runs the tests. A change nobody notices is a line that is run but not checked. Your build has to send the report.", "80% or more."),
     ("bus_factor", "People and change", "Bus factor", "", (3, 2), True,
      "How many main authors would have to leave before most files have nobody left who wrote a real part of them. Estimated from git.", "Three or more."),
     ("single_author_pct", "People and change", "Files with one author", "%", (40, 70), False, "Files only one person has ever changed.", "Under 40%, lower for critical code."),

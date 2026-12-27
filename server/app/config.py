@@ -22,4 +22,5 @@ SBOM_AUTHOR = os.environ.get("SBOM_AUTHOR") or "Gatecube"
 AI_BASE_URL = (os.environ.get("AI_BASE_URL") or "https://openrouter.ai/api/v1").rstrip("/")
 AI_KEY = os.environ.get("AI_KEY") or ""
 AI_MODEL = os.environ.get("AI_MODEL") or ""
+PACKAGE_CHECKS = os.environ.get("PACKAGE_CHECKS") or "public"  # public, all or off: whose package names may be sent to deps.dev
 AI_MAX_USD = float(os.environ.get("AI_MAX_USD") or 1)
