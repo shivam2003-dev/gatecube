@@ -20,7 +20,7 @@ function Start({ system, first, done }: { system: System; first: number; done: (
     <h2>New AI scan</h2>
     <div className="row"><select className="input" style={{ flex: "1 1 260px" }} required aria-label="Repository" value={repo || ""} onChange={(e) => setRepo(Number(e.target.value))}><option value="">Choose a repository</option>{data?.repos.map((r) => <option key={r.id} value={r.id}>{r.full_name}{r.private ? " (private)" : ""}</option>)}</select>
       <button className="btn primary" disabled={!repo}><Icon name="ai" size={17} />Send code and scan</button></div>
-    <p className={chosen?.private ? "notice" : "small muted"}>{chosen?.private ? "This repository is private. Its" : "The"} source code is sent to {system.ai.host} for {system.ai.model}, with known secrets masked. One scan costs at most ${system.ai.limit.toFixed(2)}.</p>
+    <p className={chosen?.private ? "notice" : "small muted"}>{chosen?.private ? "This repository is private. Its" : "The"} source code is sent to {system.ai.host} for {system.ai.model}, with known secrets masked. One scan costs at most ${(system.ai.limit ?? 0).toFixed(2)}.</p>
     {chosen && <label className="check"><input type="checkbox" checked={chosen.ai} onChange={(e) => { const ai = e.target.checked; call(`/repos/${chosen.id}`, "PATCH", { ai }).then(() => location.reload(), (x) => setError(x.message)); }} />Also scan this repository by itself after new commits</label>}
     {error && <p className="notice bad" role="alert">{error}</p>}
   </form>;
