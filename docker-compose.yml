@@ -1,0 +1,58 @@
+name: gatecube
+
+x-server: &server
+  image: gatecube-server:local
+  build: { context: ., dockerfile: server/Dockerfile }
+  restart: unless-stopped
+  depends_on: { postgres: { condition: service_healthy } }
+
+x-env: &env
+  DATABASE_URL: postgresql://gatecube:${POSTGRES_PASSWORD:?run ./setup.sh}@postgres/gatecube
+  SECRET_KEY: ${SECRET_KEY:?run ./setup.sh}
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8090}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: gatecube, POSTGRES_DB: gatecube, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run ./setup.sh}" }
+    volumes: [pg:/var/lib/postgresql]
+    healthcheck: { test: [CMD-SHELL, pg_isready -U gatecube], interval: 3s, retries: 20 }
+
+  api:
+    <<: *server
+    environment: { <<: *env, ADMIN_PASSWORD: "${ADMIN_PASSWORD:?run ./setup.sh}" }
+    # Loopback only. Put a TLS proxy in front before you share it.
+    ports: ["127.0.0.1:8090:8090"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/api/health')"]
+      interval: 5s
+      retries: 20
+
+  # The Docker socket gives this service full control of the Docker host. It is needed to start
+  # the scan containers. It publishes no port, and the web-facing service does not have the socket.
+  worker:
+    <<: *server
+    command: [python, -m, app.worker]
+    user: root
+    stop_grace_period: 5s
+    environment:
+      <<: *env
+      POLL_MINUTES: ${POLL_MINUTES:-10}
+      RESCAN_HOURS: ${RESCAN_HOURS:-24}
+      DB_UPDATE_HOURS: ${DB_UPDATE_HOURS:-24}
+      MAX_REPO_MB: ${MAX_REPO_MB:-2048}
+      SCAN_RUNTIME: ${SCAN_RUNTIME:-}
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+  # Build only: the worker starts this image itself, one container per scan step.
+  scanner:
+    image: gatecube-scanner:local
+    build: ./scanner
+    profiles: [build]
+
+volumes:
+  pg:

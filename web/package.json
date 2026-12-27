@@ -1,0 +1,13 @@
+{
+  "name": "gatecube-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "next dev -p 8091 -H 127.0.0.1",
+    "build": "next build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": { "next": "16.5.3", "react": "19.3.1", "react-dom": "19.3.1" },
+  "devDependencies": { "@types/node": "^24", "@types/react": "^19", "@types/react-dom": "^19", "typescript": "^5" }
+}

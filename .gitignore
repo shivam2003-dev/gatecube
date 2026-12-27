@@ -1,0 +1,11 @@
+.env
+.DS_Store
+node_modules/
+.next/
+web/out/
+next-env.d.ts
+*.tsbuildinfo
+__pycache__/
+.venv/
+.pytest_cache/
+web/AGENTS.md

@@ -1,0 +1,3 @@
+# Passed explicitly so a repository cannot weaken the scan with its own .gitleaks.toml.
+[extend]
+useDefault = true
