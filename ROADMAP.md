@@ -1,6 +1,6 @@
 # Roadmap
 
-Nothing in this file is built yet unless it is marked **Partly in v1**. It is a parking place for later work.
+Items marked **Built** or **Partly** exist today. Everything else is planned.
 
 ## Why
 
@@ -17,36 +17,35 @@ can be trusted, including code nobody fully read, as well as whether the code is
 
 | Feature | What it means |
 |---|---|
-| Gate on new code | Block only on issues a pull request introduces, so old debt does not drown developers. |
-| Checks for typical AI mistakes | Packages or APIs that do not exist, brand-new or typo-lookalike packages (slopsquatting), logic rewritten instead of reused, swallowed exceptions, missing auth checks, outdated crypto. |
-| Feedback inside the coding agent | MCP server, CLI and hooks, so an agent scans and fixes its own code before a pull request exists. IDE plugin after that. |
-| Noise control | Rank by reachability and exploitability, remove duplicates, learn from dismissed findings. **Partly in v1:** duplicates are merged, exploited vulnerabilities are ranked first, findings can be ignored with a reason. |
+| Gate on new code | **Built.** Pull requests are judged only by what they add, and the repository gate can look at recent findings only. Your build blocks the merge, because Gatecube has no write access. |
+| Checks for typical AI mistakes | **Built:** packages that do not exist, are days old or imitate a name, copied functions, swallowed exceptions, routes without auth, outdated crypto. Missing: calls to functions that do not exist. |
+| Feedback inside the coding agent | **Partly:** MCP server and SARIF export are built. Missing: a scan of uncommitted code, IDE plugin. |
+| Noise control | Rank by reachability and exploitability, remove duplicates, learn from dismissed findings. **Partly:** duplicates are merged, exploited vulnerabilities are ranked first, findings can be ignored with a reason. |
 
 ## Next
 
 | Feature | What it means |
 |---|---|
-| Test quality, not only coverage | Mutation testing on changed code, and checks for tests that assert nothing. |
-| Whole-repository context | Cross-file and cross-service data flow, breaking contract changes, duplicated logic across repositories. |
-| Taint analysis | Follow untrusted input across files for injection and unsafe deserialization. |
-| Licence policy | Block licences the organization does not allow. **Partly in v1:** licences are listed in the SBOM. |
-| Plain-language custom rules | "Controllers never call the database directly", enforced without writing a parser plugin. |
-| Verified auto-fix | Offer a fix only after build, tests and a rescan pass. A person approves the merge. |
-| AI vulnerability scan | Deferred on purpose. The scan step list in `server/app/worker.py` is where it plugs in. |
+| Test quality, not only coverage | **Partly:** tests that assert nothing are reported, coverage and mutation reports are accepted. Missing: injecting the bugs ourselves, which means running untrusted code. |
+| Whole-repository context | **Partly:** data flow across files, breaking OpenAPI changes, functions copied between repositories. Missing: data flow between services. |
+| Taint analysis | **Built** for the languages Opengrep can follow. |
+| Licence policy | **Built.** |
+| Plain-language custom rules | **Built.** AI drafts the rule, it must pass its own examples, a person switches it on, and it then runs without AI. |
+| Verified auto-fix | **Partly:** AI writes a patch, it is applied to a copy and scanned again. Missing: running build and tests, opening the pull request. |
+| AI vulnerability scan | **Built.** Plans, hunts, checks the quoted code, tries to disprove each finding, and shows what it ruled out. Advice only. |
 
 ## Later
 
 | Feature | What it means |
 |---|---|
-| Intent check | Does the pull request do what the ticket asked, and nothing extra? |
-| Risk-based review | Auth, crypto and payment changes get strict human review. Docs changes pass quickly. |
-| AI provenance | Record which code was AI-assisted and who approved it, from commit or agent metadata. Guessing from code style is unreliable. Apply a stricter gate to it. |
-| Safety of the tool's own AI | Choice of model, self-hosted or no-retention options, protection against prompt injection from code comments, audit log of every AI change. |
-| Outcome metrics | Escaped defects, code churn, duplication trend, fix time and false-positive rate. |
+| Intent check | **Partly:** AI compares a pull request with its own title and description. Missing: the ticket. |
+| Risk-based review | **Partly:** each pull request gets a risk from the areas it touches. Missing: asking for reviewers. |
+| AI provenance | **Partly:** read from commit trailers and authors, with an optional stricter gate. Missing: who approved it. |
+| Safety of the tool's own AI | Choice of model, self-hosted or no-retention options, protection against prompt injection from code comments, audit log of every AI change. **Partly:** built for the AI review. |
+| Outcome metrics | **Partly:** new and repaired findings each week, repair time, dismissed share, churn. Missing: escaped defects. |
+| Notice new problems | Send a message when a new critical finding or an exploited vulnerability appears. |
+| Users and roles | Single sign-on, teams, and who may ignore a finding. |
 
 ## Evidence
 
-Most feature claims behind this list come from vendor blogs (Sonar, Qodo, Mend), so treat them as marketing.
-The package hallucination figures come from academic research: across 576,000 samples from 16 models, about one in five
-suggested dependencies did not exist, and 43% of the invented names came back on repeated prompts. These figures were
-supplied with the feature request and have not been checked against the paper.
+See [Where code quality is going](docs/know/future.md), which marks each figure as checked at the source or only reported.

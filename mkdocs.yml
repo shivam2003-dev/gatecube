@@ -1,0 +1,32 @@
+site_name: Gatecube
+site_description: Self-hosted code security and quality for every repository
+use_directory_urls: true
+theme:
+  name: material
+  font: false            # nothing is loaded from other sites
+  features: [navigation.sections, navigation.top, navigation.footer, content.code.copy, toc.follow, search.highlight]
+  palette:
+    - {media: "(prefers-color-scheme: light)", scheme: default, primary: indigo, accent: indigo, toggle: {icon: material/weather-night, name: Dark}}
+    - {media: "(prefers-color-scheme: dark)", scheme: slate, primary: indigo, accent: indigo, toggle: {icon: material/weather-sunny, name: Light}}
+plugins: [search]
+markdown_extensions: [admonition, attr_list, tables, pymdownx.superfences, pymdownx.details, {toc: {permalink: true}}]
+validation: {nav: {omitted_files: warn}, links: {not_found: warn, anchors: warn}}
+strict: true
+nav:
+  - Start: index.md
+  - Use it:
+      - What it checks: use/checks.md
+      - AI scans: use/ai-scans.md
+      - Pull requests: use/pull-requests.md
+      - Gate, licences and your own rules: use/policy.md
+      - Packages, SBOM and CBOM: use/packages.md
+      - Portfolios and trends: use/portfolios.md
+      - Coding agents and builds: use/agents.md
+  - Code quality:
+      - What it means: know/code-quality.md
+      - Where it is going: know/future.md
+  - Run it:
+      - Configuration: run/configuration.md
+      - Security model: run/security.md
+      - Limits: run/limits.md
+      - Development: run/development.md

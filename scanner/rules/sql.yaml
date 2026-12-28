@@ -1,0 +1,315 @@
+{
+  "rules": [
+    {
+      "id": "dynamic-sql",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Values become part of the command, so input can change it. Use bind variables: EXECUTE IMMEDIATE ... USING, or sp_executesql with parameters.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-89"
+        ],
+        "title": "A statement is built from text and values",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\b(execute\\s+immediate\\s+[^;]*'\\s*\\|\\||exec(ute)?\\s*\\(\\s*N?'[^']*'\\s*\\+\\s*@|open\\s+\\w+\\s+for\\s+'[^;]*'\\s*\\|\\|)",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "begin execute immediate 'select * from '||t; end;",
+          "EXEC('select * from u where n=' + @n)"
+        ],
+        "good": [
+          "begin execute immediate 'select * from u where n=:1' using n; end;"
+        ]
+      }
+    },
+    {
+      "id": "errors-ignored",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "WHEN OTHERS THEN NULL hides failed work, including lost updates. Handle the errors you expect and raise the rest.",
+      "metadata": {
+        "category": "correctness",
+        "cwe": [
+          "CWE-390"
+        ],
+        "title": "Every error is ignored",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bwhen\\s+others\\s+then\\s+null\\s*;",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "begin x; exception when others then null; end;"
+        ],
+        "good": [
+          "begin x; exception when no_data_found then null; end;"
+        ]
+      }
+    },
+    {
+      "id": "change-every-row",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "There is no WHERE. If that is meant, say so with WHERE 1=1.",
+      "metadata": {
+        "category": "correctness",
+        "title": "This changes every row",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)(^|;)\\s*(delete\\s+from\\s+[\\w.\\\"\\[\\]]+|update\\s+[\\w.\\\"\\[\\]]+\\s+set\\s+(?:(?!\\bwhere\\b|\\bfrom\\b)[^;])+)\\s*;",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "delete from users;",
+          "update users set a=1;"
+        ],
+        "good": [
+          "delete from users where id=1;",
+          "update users set a=1 where id=2;"
+        ]
+      }
+    },
+    {
+      "id": "access-for-everyone",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Every account, now and later, gets this right. Name the role that needs it.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-732"
+        ],
+        "title": "Access is given to everyone",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bgrant\\s+[^;]+\\s+to\\s+public\\b",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "grant select on a to public;"
+        ],
+        "good": [
+          "grant select on a to reporting;"
+        ]
+      }
+    },
+    {
+      "id": "all-privileges",
+      "languages": [
+        "regex"
+      ],
+      "severity": "WARNING",
+      "message": "Grant the few rights this account uses.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-250"
+        ],
+        "title": "All rights are granted",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bgrant\\s+all(\\s+privileges)?\\s+(on\\s+[^;]+\\s+)?to\\b",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "grant all privileges on db.* to app;"
+        ],
+        "good": [
+          "grant select, insert on a to app;"
+        ]
+      }
+    },
+    {
+      "id": "password-in-script",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "Everyone who can read the repository has it, and it stays in history. Change it and pass it in when the script runs.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-798"
+        ],
+        "title": "A password is in a script",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bidentified\\s+by\\s+(?!&|:|\\\"?\\$|values)[\\\"']?\\w{4,}|\\bwith\\s+(encrypted\\s+)?password\\s*=?\\s*N?'[^'$&:{]{4,}'",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "create user a identified by Summer2024;",
+          "create role a with password 'Summer2024';"
+        ],
+        "good": [
+          "create user a identified by &pw;"
+        ]
+      }
+    },
+    {
+      "id": "command-shell",
+      "languages": [
+        "regex"
+      ],
+      "severity": "ERROR",
+      "message": "xp_cmdshell turns SQL injection into control of the server. Keep it off.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-78"
+        ],
+        "title": "The database can run system commands",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bxp_cmdshell\\b",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "exec xp_cmdshell 'dir'"
+        ],
+        "good": [
+          "exec other 'dir'"
+        ]
+      }
+    },
+    {
+      "id": "select-star",
+      "languages": [
+        "regex"
+      ],
+      "severity": "INFO",
+      "message": "New columns change the result without warning and cost time. Name the columns.",
+      "metadata": {
+        "category": "performance",
+        "title": "SELECT * picks up every column",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(?i)\\bselect\\s+\\*\\s+from\\b",
+      "paths": {
+        "include": [
+          "*.sql",
+          "*.pks",
+          "*.pkb",
+          "*.pls",
+          "*.plb",
+          "*.pck",
+          "*.prc",
+          "*.fnc",
+          "*.trg"
+        ]
+      },
+      "examples": {
+        "ext": "sql",
+        "bad": [
+          "select * from a;"
+        ],
+        "good": [
+          "select id from a;",
+          "select count(*) from a;"
+        ]
+      }
+    }
+  ]
+}

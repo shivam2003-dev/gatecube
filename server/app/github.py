@@ -1,4 +1,4 @@
-"""GitHub App connection. Read-only: contents and metadata."""
+"""GitHub App connection. Read-only: contents, metadata and pull requests."""
 import base64
 import hashlib
 import re
@@ -21,7 +21,7 @@ def manifest():
     return {"name": f"Gatecube {hashlib.sha256(SECRET_KEY.encode()).hexdigest()[:6]}", "url": PUBLIC_URL,
             "redirect_url": f"{PUBLIC_URL}/api/github/callback", "setup_url": f"{PUBLIC_URL}/api/github/installed",
             "setup_on_update": True, "public": False,
-            "default_permissions": {"contents": "read", "metadata": "read"}, "default_events": []}
+            "default_permissions": {"contents": "read", "metadata": "read", "pull_requests": "read"}, "default_events": []}
 
 
 def request(method, path, token=None, **kw):
@@ -51,7 +51,7 @@ def app_jwt():
 
 def installation_token(installation_id, repo_github_id=None):
     """With a repo id, the token can read that one repository only."""
-    body = {"permissions": {"contents": "read", "metadata": "read"}}
+    body = {"permissions": {"contents": "read", "metadata": "read", "pull_requests": "read"}}
     if repo_github_id:
         body["repository_ids"] = [repo_github_id]
     key = (installation_id, repo_github_id)
@@ -101,6 +101,14 @@ def sync():
 def head_sha(repo):
     token = installation_token(repo["installation_id"]) if repo["installation_id"] else None
     return request("GET", f"/repos/{repo['full_name']}/commits/{repo['default_branch']}", token)["sha"]
+
+
+def open_pulls(repo):
+    """The newest 50 open pull requests."""
+    token = installation_token(repo["installation_id"]) if repo["installation_id"] else None
+    return [{"number": p["number"], "title": p["title"][:300], "body": (p["body"] or "")[:8000], "author": p["user"]["login"] if p["user"] else "", "draft": p["draft"],
+             "base_ref": p["base"]["ref"], "head_sha": p["head"]["sha"], "updated_at": p["updated_at"]}
+            for p in request("GET", f"/repos/{repo['full_name']}/pulls", token, params={"state": "open", "per_page": 50})]
 
 
 def add_public(full_name):

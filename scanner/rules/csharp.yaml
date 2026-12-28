@@ -1,0 +1,203 @@
+{
+  "rules": [
+    {
+      "id": "certificate-not-checked",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "ERROR",
+      "message": "Accepting every certificate lets anyone on the network path pose as the server. Remove the callback, or trust your own CA.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-295"
+        ],
+        "title": "TLS certificate is not checked",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(ServerCertificate(Custom)?ValidationCallback|RemoteCertificateValidationCallback)[^;{}]*(=>\\s*true\\b|DangerousAcceptAny)",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){var h=new HttpClientHandler(); h.ServerCertificateCustomValidationCallback=(a,b,c,d)=>true;}}",
+          "class A{void F(){var h=new HttpClientHandler(); h.ServerCertificateCustomValidationCallback=HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;}}"
+        ],
+        "good": [
+          "class A{void F(){var h=new HttpClientHandler(); h.ServerCertificateCustomValidationCallback=Check;}}"
+        ]
+      }
+    },
+    {
+      "id": "raw-sql-interpolated",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "ERROR",
+      "message": "Values become part of the command, so input can change it. Use FromSqlInterpolated or parameters.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-89"
+        ],
+        "title": "SQL is built from text and values",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "((FromSqlRaw|ExecuteSqlRaw(Async)?)\\s*\\(\\s*(\\$@?\"[^\"]*\\{|\"[^\"]*\"\\s*\\+)|new\\s+\\w*(Sql|Oracle|Npgsql|MySql)Command\\s*\\(\\s*(\\$@?\"[^\"]*\\{|@?\"[^\"]*\"\\s*\\+))",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(string n){db.Users.FromSqlRaw($\"select * from u where n='{n}'\");}}",
+          "class A{void F(string n){var c=new SqlCommand(\"select * from u where n='\"+n+\"'\",x);}}"
+        ],
+        "good": [
+          "class A{void F(string n){db.Users.FromSqlRaw(\"select * from u where n={0}\",n);}}"
+        ]
+      }
+    },
+    {
+      "id": "async-void",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "WARNING",
+      "message": "An exception here cannot be caught by the caller and can end the process. Return Task. Event handlers are the exception.",
+      "metadata": {
+        "category": "correctness",
+        "title": "async void hides failures",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\basync\\s+void\\s+\\w+\\s*\\((?![^)]*EventArgs)[^)]*\\)",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{public async void Save(int a){await B();}}"
+        ],
+        "good": [
+          "class A{public async Task Save(){await B();}}",
+          "class A{private async void Click(object sender, EventArgs e){await B();}}"
+        ]
+      }
+    },
+    {
+      "id": "rethrow-loses-origin",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "WARNING",
+      "message": "throw ex replaces the original stack trace. Use throw on its own.",
+      "metadata": {
+        "category": "correctness",
+        "title": "Rethrowing loses where the error began",
+        "confidence": "MEDIUM"
+      },
+      "pattern": "try { ... } catch ($T $E) { ... throw $E; }",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){try{B();}catch(Exception ex){Log(ex);throw ex;}}}"
+        ],
+        "good": [
+          "class A{void F(){try{B();}catch(Exception ex){Log(ex);throw;}}}"
+        ]
+      }
+    },
+    {
+      "id": "lock-on-this",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "WARNING",
+      "message": "Other code can lock the same object and cause a deadlock. Lock a private object.",
+      "metadata": {
+        "category": "correctness",
+        "cwe": [
+          "CWE-833"
+        ],
+        "title": "Locking an object others can lock too",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\block\\s*\\(\\s*(this|typeof\\s*\\([^)]*\\))\\s*\\)",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){lock(this){B();}}}"
+        ],
+        "good": [
+          "class A{void F(){lock(gate){B();}}}"
+        ]
+      }
+    },
+    {
+      "id": "blocking-on-async",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "INFO",
+      "message": "This can deadlock, and it holds a thread for nothing. Use await.",
+      "metadata": {
+        "category": "performance",
+        "title": "Waiting for async work blocks the thread",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\)\\s*\\.GetAwaiter\\(\\)\\s*\\.GetResult\\(\\)",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){B().GetAwaiter().GetResult();}}"
+        ],
+        "good": [
+          "class A{async Task F(){await B();}}"
+        ]
+      }
+    },
+    {
+      "id": "httpclient-per-call",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "INFO",
+      "message": "Each one keeps sockets open after use, and a busy server runs out. Reuse one, or use IHttpClientFactory.",
+      "metadata": {
+        "category": "performance",
+        "title": "A new HttpClient for each call",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "\\busing\\s*(\\(\\s*)?(var|HttpClient)\\s+\\w+\\s*=\\s*new\\s+HttpClient\\s*\\(",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){using var c=new HttpClient();}}"
+        ],
+        "good": [
+          "class A{static readonly HttpClient c=new HttpClient();}"
+        ]
+      }
+    },
+    {
+      "id": "cors-any-origin",
+      "languages": [
+        "csharp"
+      ],
+      "severity": "WARNING",
+      "message": "AllowAnyOrigin or an always-true origin check lets every site read responses. List the origins you trust.",
+      "metadata": {
+        "category": "security",
+        "cwe": [
+          "CWE-942"
+        ],
+        "title": "Any website may call this API",
+        "confidence": "MEDIUM"
+      },
+      "pattern-regex": "(AllowAnyOrigin\\s*\\(\\s*\\)|SetIsOriginAllowed\\s*\\(\\s*\\w+\\s*=>\\s*true)",
+      "examples": {
+        "ext": "cs",
+        "bad": [
+          "class A{void F(){p.AllowAnyOrigin();}}"
+        ],
+        "good": [
+          "class A{void F(){p.WithOrigins(\"https://a.test\");}}"
+        ]
+      }
+    }
+  ]
+}

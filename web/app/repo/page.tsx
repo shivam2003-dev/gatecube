@@ -1,48 +1,20 @@
 "use client";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ago, call, CATEGORIES, num, plural, SEVERITIES, STEPS, useApi, type Category, type RepoDetail, type Scan, type Stats } from "@/lib/api";
+import { ago, call, CATEGORIES, effort, listOf, num, plural, SEVERITIES, STEPS, sum, useApi, type Category, type Group, type Measure, type RepoDetail, type Scan, type Stats } from "@/lib/api";
 import { countOf, Cube, FACE_NAMES, gateText, isActive, LetterBox, Track } from "@/lib/cube";
+import { Findings, FixFirst, Tally } from "@/lib/findings";
+import { AiScan, AiSummary } from "@/lib/aiscan";
 import { Icon } from "@/lib/icons";
-import { Findings } from "@/lib/findings";
+import { Packages } from "@/lib/packages";
 
-const TABS = ["Findings", "Packages", "Cryptography", "Statistics", "Scan log"] as const;
+const TABS = ["Summary", "Findings", "AI scan", "Packages", "Quality", "Scan log"] as const;
+type Tab = (typeof TABS)[number];
 type Component = {
-  type: string; name: string; version?: string; purl?: string;
-  licenses?: { license?: { id?: string; name?: string }; expression?: string }[];
-  properties?: { name: string; value: string }[];
-  cryptoProperties?: { assetType: string; certificateProperties?: { notValidAfter: string } };
+  type: string; name: string; properties?: { name: string; value: string }[]; cryptoProperties?: { assetType: string };
   evidence?: { occurrences: { location: string; line?: number }[] };
 };
-
-function Bom({ id, kind, children }: { id: number; kind: "sbom" | "cbom"; children: (c: Component[]) => React.ReactNode }) {
-  const { data, error } = useApi<{ components?: Component[] }>(`/repos/${id}/${kind}`);
-  if (error) return <p role="alert">{error}</p>;
-  if (!data) return null;
-  return (
-    <section className="stack">
-      <div className="row between"><p className="muted">{kind === "sbom" ? "Software bill of materials: every package found in this repository." : "Cryptography bill of materials: algorithms, protocols and certificates named in the code."}</p>
-        <a className="btn" href={`/api/repos/${id}/${kind}`} download>Download {kind.toUpperCase()}</a></div>
-      {children(data.components ?? [])}
-    </section>
-  );
-}
-
-function Packages({ items }: { items: Component[] }) {
-  const [q, setQ] = useState("");
-  const all = items.filter((c) => c.type !== "file");
-  const shown = all.filter((c) => `${c.name} ${c.version}`.toLowerCase().includes(q.toLowerCase()));
-  if (!all.length) return <p className="sheet pad">No packages were found.</p>;
-  const licence = (c: Component) => c.licenses?.map((l) => l.expression ?? l.license?.id ?? l.license?.name).filter(Boolean).join(", ");
-  return <>
-    <input className="input" type="search" aria-label="Search packages" placeholder={`Search ${num(all.length)} packages`} value={q} onChange={(e) => setQ(e.target.value)} />
-    <div className="sheet"><table>
-      <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Source</th><th scope="col">Licence</th></tr></thead>
-      <tbody>{shown.slice(0, 300).map((c, i) => <tr key={i}><th scope="row" className="wrap">{c.name}</th><td>{c.version ?? "Unknown"}</td><td>{c.purl?.match(/^pkg:([^/]+)/)?.[1] ?? c.type}</td><td className="wrap">{licence(c) || <span className="muted">Not stated</span>}</td></tr>)}</tbody>
-    </table></div>
-    {shown.length > 300 && <p className="muted">Showing 300 of {num(shown.length)}. Search or download the SBOM to see the rest.</p>}
-  </>;
-}
 
 function Crypto({ items }: { items: Component[] }) {
   if (!items.length) return <p className="sheet pad">No cryptography was found.</p>;
@@ -58,30 +30,80 @@ function Crypto({ items }: { items: Component[] }) {
   </table></div>;
 }
 
-function Statistics({ s }: { s: Stats }) {
+const FIELDS: Record<string, string> = { name: "Name", version: "Version", identifier: "Identifier", licence: "Licence", hash: "Hash", producer: "Producer", relationship: "Relationship" };
+
+function Inventory({ r }: { r: RepoDetail }) {
+  const [view, setView] = useState<"packages" | "images" | "crypto">("packages");
+  const { data: cbom } = useApi<{ components?: Component[] }>(view === "crypto" && r.boms.includes("cbom") ? `/repos/${r.id}/cbom` : null);
+  const s = r.stats ?? {}, total = s.sbom_components ?? 0, gaps = s.unresolved_manifests ?? [];
+  return <div className="stack" style={{ gap: 20 }}>
+    <div className="row between"><div className="segments" role="group" aria-label="What to list"><button aria-pressed={view === "packages"} onClick={() => setView("packages")}>Packages</button><button aria-pressed={view === "images"} onClick={() => setView("images")}>Container images</button><button aria-pressed={view === "crypto"} onClick={() => setView("crypto")}>Cryptography</button></div>
+      <div className="row">{r.boms.map((k) => <a key={k} className="btn" href={`/api/repos/${r.id}/${k}`} download>Download {k.toUpperCase()}</a>)}</div></div>
+    {view === "packages" && <>
+      <div className="cols">
+        <section className="panel"><h2>How packages get in</h2>
+          <dl className="figures"><div><dt>Direct</dt><dd>{num(s.direct)}</dd></div><div><dt>Transitive</dt><dd>{num(s.transitive)}</dd></div><div><dt>Not known</dt><dd>{num(s.scope_unknown)}</dd></div></dl>
+          {gaps.length ? <p className="notice">This list is not complete. {plural(gaps.length, "project file has", "project files have")} no lockfile, so what {gaps.length === 1 ? "it brings" : "they bring"} in is not known: {gaps.slice(0, 4).join(", ")}{gaps.length > 4 && ` and ${gaps.length - 4} more`}.</p> : <p className="muted">Every project file has a lockfile, so the list is complete as far as lockfiles say.</p>}</section>
+        <section className="panel"><h2>How complete the SBOM is</h2>
+          {total ? <div className="fields">{Object.entries(s.sbom_fields ?? {}).map(([k, n]) => <div key={k}><span>{FIELDS[k] ?? k}</span><span className="meter"><i style={{ width: `${(100 * n) / total}%` }} /></span><span className="nums small">{Math.round((100 * n) / total)}%</span></div>)}</div> : <p className="muted">No packages were found.</p>}
+          <p className="small muted">Component fields from the 2026 joint guidance on SBOM minimum elements (CISA and partner agencies). The file is not signed.</p></section>
+      </div>
+      <Packages repo={r.id} /></>}
+    {view === "images" && (r.images.length ? <div className="sheet"><table>
+      <thead><tr><th scope="col">Image</th><th scope="col">System</th><th scope="col" className="n">Packages</th><th scope="col">Vulnerabilities</th><th scope="col" className="n">Have a fix</th></tr></thead>
+      <tbody>{r.images.map((i) => <tr key={i.ref}><th scope="row"><span className="wrap">{i.ref.replace(/^docker\.io\/(library\/)?/, "")}</span><span className="small muted wrap" style={{ display: "block" }}>{i.file}{i.line && `, line ${i.line}`}</span></th>
+        {i.status === "done" ? <><td>{i.info.os}{i.info.eol && <span className="tag hot" style={{ marginLeft: 8 }}>No longer supported</span>}</td><td className="n">{num(i.info.packages)}</td><td><Tally counts={listOf(i.counts)} /></td><td className="n">{num(i.fixable)}</td></>
+          : <td colSpan={4} className="muted wrap">{i.status === "failed" ? "Could not be read. " : "Not scanned. "}{i.detail}</td>}</tr>)}</tbody></table></div>
+      : <p className="panel">No container image is named in a Dockerfile, compose file or Kubernetes file here.</p>)}
+    {view === "crypto" && (r.boms.includes("cbom") ? cbom && <Crypto items={cbom.components ?? []} /> : <p className="panel">Cryptography appears here after a scan.</p>)}
+  </div>;
+}
+
+const STATE = { good: ["check", "var(--a)", "On target"], warn: ["warn", "var(--c)", "Close to the limit"], bad: ["cross", "var(--e)", "Off target"], unknown: ["dash", "var(--none)", "Not measured"] } as const;
+
+function Quality({ r }: { r: RepoDetail }) {
+  const s = r.stats!, g = r.grades, groups = [...new Set(r.measures.map((m) => m.group))];
   const [week, setWeek] = useState<number | null>(null);
-  const figures: [string, string][] = [
-    ["Lines of code", num(s.code)], ["Files", num(s.files)], ["Functions", num(s.functions)],
-    ["Average complexity", String(s.avg_complexity ?? 0)], ["Complex functions", num(s.complex_functions)],
-    ["Duplicated lines", `${s.duplication_pct ?? 0}%`], ["Packages", num(s.packages)], ["Commits", num(s.commits)], ["Contributors", num(s.contributors)]];
   const langs = s.languages ?? [], top = langs[0]?.code || 1, weeks = s.weekly_commits ?? [], peak = Math.max(1, ...weeks);
   const label = (i: number) => { const back = weeks.length - 1 - i; return `${plural(weeks[i], "commit")} ${back ? `${plural(back, "week")} ago` : "in the last 7 days"}`; };
-  return (
-    <div className="stack" style={{ gap: 22 }}>
-      <dl className="figures panel">{figures.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <div className="cols">
-        <section className="panel"><h2>Languages by lines of code</h2>
-          <div>{langs.slice(0, 10).map((l) => <div className="lang" key={l.name} title={`${l.name}: ${num(l.code)} lines in ${plural(l.files, "file")}`}><span className="wrap">{l.name}</span><i style={{ width: `${(100 * l.code) / top}%` }} /><span className="nums" style={{ textAlign: "right" }}>{num(l.code)}</span></div>)}</div>
-        </section>
-        <section className="panel"><h2>Commits per week</h2>
-          <div className="weeks" onMouseLeave={() => setWeek(null)}>{weeks.map((n, i) => (
-            <button key={i} aria-label={label(i)} onMouseEnter={() => setWeek(i)} onFocus={() => setWeek(i)}><i style={{ height: n ? `max(3px, ${(100 * n) / peak}%)` : 0 }} /></button>))}</div>
-          <p className="small muted" aria-live="polite">{week === null ? `Last 26 weeks. The busiest week had ${plural(Math.max(0, ...weeks), "commit")}.` : label(week)}</p>
-        </section>
-      </div>
-      {!!s.unparsed_files && <p className="muted small">{plural(s.unparsed_files, "file")} could not be measured for complexity.</p>}
+  const row = (m: Measure) => { const [icon, color, text] = STATE[m.state]; return (
+    <details key={m.key} className="measure"><summary><Icon name={icon} size={17} color={color} /><span>{m.name}<span className="sr">, {text}</span></span><strong className="nums">{m.value === null ? "Not measured" : `${num(m.value)}${m.unit}`}</strong><Icon name="chevron" size={14} /></summary>
+      <p>{m.meaning}</p><p className="muted">{m.target}</p></details>); };
+  return <div className="stack" style={{ gap: 22 }}>
+    <div className="scores">
+      <section className="panel"><div className="row"><LetterBox value={g?.parts?.reliability ?? null} /><div><h2>Reliability</h2><p className="small muted">Set by the worst open reliability finding</p></div></div></section>
+      <section className="panel"><div className="row"><LetterBox value={g?.parts?.maintainability ?? null} /><div><h2>Maintainability</h2><p className="small muted">{g?.debt_minutes != null ? `About ${effort(g.debt_minutes)} of repairs` : "From the time repairs would take"}</p></div></div></section>
+      <section className="panel"><div className="row"><span className="bigicon"><Icon name="quality" /></span><div><h2>{num(s.code)} lines</h2><p className="small muted">{plural(s.files ?? 0, "file")}, {plural(s.functions ?? 0, "function")}{!!s.generated_files && `, ${plural(s.generated_files, "generated file")} left out`}</p></div></div></section>
     </div>
-  );
+    <div className="measures">{groups.map((k) => <section key={k} className="panel"><h2>{k}</h2><div>{r.measures.filter((m) => m.group === k).map(row)}</div></section>)}
+      {s.practices && <section className="panel"><h2>Project files</h2><ul className="gate">{Object.entries(s.practices).map(([k, has]) => <li key={k}><Icon name={has ? "check" : "cross"} size={17} color={has ? "var(--a)" : "var(--none)"} /><span className={has ? "" : "muted"}>{k}{!has && ", not found"}</span></li>)}</ul></section>}</div>
+    {!!s.hotspots?.length && <section className="panel"><h2>Where to clean up first</h2><p className="muted">Files that are hard to follow and change often. Work here pays back soonest.</p>
+      <div style={{ overflowX: "auto" }}><table><thead><tr><th scope="col">File</th><th scope="col">Priority</th><th scope="col" className="n">Commits this year</th><th scope="col" className="n">Complexity</th><th scope="col" className="n">Authors</th></tr></thead>
+        <tbody>{s.hotspots.slice(0, 8).map((h) => <tr key={h.file}><th scope="row" className="wrap"><a href={`https://github.com/${r.full_name}/blob/${r.sha}/${h.file.split("/").map(encodeURIComponent).join("/")}`} target="_blank" rel="noreferrer">{h.file}</a></th><td><span className="meter" style={{ display: "block", width: 90 }}><i style={{ width: `${h.score}%` }} /></span></td><td className="n">{h.commits}</td><td className="n">{num(h.complexity)}</td><td className="n">{h.authors}</td></tr>)}</tbody></table></div></section>}
+    {!!s.coupling?.length && <section className="panel"><h2>Files that change together</h2><p className="muted">A change to one usually needs a change to the other. If that is a surprise, they share something that should have one home.</p>
+      <ul className="pairs">{s.coupling.slice(0, 6).map((c) => <li key={c.a + c.b}><strong className="nums">{c.share}%</strong><span className="wrap">{c.a}<br />{c.b}</span></li>)}</ul></section>}
+    <div className="cols">
+      <section className="panel"><h2>Languages by lines</h2><div>{langs.slice(0, 14).map((l) => <div className="lang" key={l.name} title={`${l.name}: ${num(l.code)} lines in ${plural(l.files, "file")}${l.data ? ", not counted as code" : ""}`}><span className="wrap">{l.name}</span><i style={{ width: `${(100 * l.code) / top}%`, opacity: l.data ? 0.45 : 1 }} /><span className="nums" style={{ textAlign: "right" }}>{num(l.code)}</span></div>)}</div>
+        {langs.some((l) => l.data) && <p className="small muted">Pale bars are data and text. They do not count as code.</p>}</section>
+      <section className="panel"><h2>Commits per week</h2>
+        <div className="weeks" onMouseLeave={() => setWeek(null)}>{weeks.map((n, i) => <button key={i} aria-label={label(i)} onMouseEnter={() => setWeek(i)} onFocus={() => setWeek(i)}><i style={{ height: n ? `max(3px, ${(100 * n) / peak}%)` : 0 }} /></button>)}</div>
+        <p className="small muted" aria-live="polite">{week === null ? `Last 26 weeks. The busiest week had ${plural(Math.max(0, ...weeks), "commit")}.` : label(week)}</p></section>
+    </div>
+  </div>;
+}
+
+function Summary({ r, open, openAi }: { r: RepoDetail; open: (c: Category) => void; openAi: () => void }) {
+  const { data } = useApi<{ items: Group[] }>(`/findings/groups?repo=${r.id}&limit=6`);
+  const kinds = (Object.keys(CATEGORIES) as Category[]).map((c) => ({ c, counts: SEVERITIES.map((s) => countOf(r.categories, c, s)) })), peak = Math.max(1, ...kinds.map((k) => sum(k.counts)));
+  return <div className="cols">
+    <section className="panel"><h2>Fix first</h2>{data && <FixFirst groups={data.items} repo={r.id} empty="Nothing to fix." />}</section>
+    <div className="stack" style={{ gap: 22 }}>
+      <section className="panel"><div className="row between"><h2>{gateText(r)}</h2><a className="btn" href={`/api/repos/${r.id}/sarif`}>Download SARIF</a></div><ul className="gate">{r.grades!.conditions.map((c) => <li key={c.name}><Icon name={c.found ? "cross" : "check"} size={17} color={c.found ? "var(--e)" : "var(--a)"} /><span>{c.name}{c.found > 0 && <span className="muted">, {num(c.found)} found</span>}</span></li>)}</ul></section>
+      <section className="panel"><h2>Open findings by type</h2><div className="bars">{kinds.map(({ c, counts }) => <Link key={c} href={`/repo/?id=${r.id}&tab=Findings&category=${c}`} onClick={() => open(c)} aria-label={`${CATEGORIES[c]}: ${SEVERITIES.map((s, i) => `${counts[i]} ${s}`).join(", ")}`}>
+        <span className="name"><Icon name={c} size={18} />{CATEGORIES[c]}</span><Track counts={counts} width={sum(counts) / peak} /><span className="nums" style={{ textAlign: "right" }}>{num(sum(counts))}</span></Link>)}</div></section>
+      <AiSummary r={r} open={openAi} />
+    </div>
+  </div>;
 }
 
 function ScanLog({ scans }: { scans: Scan[] }) {
@@ -96,54 +118,41 @@ function ScanLog({ scans }: { scans: Scan[] }) {
 }
 
 function Inner() {
-  const params = useSearchParams(), id = Number(params.get("id"));
+  const params = useSearchParams(), id = Number(params.get("id")), asked = params.get("tab") as Tab;
   const [busy, setBusy] = useState(true);
   const { data: r, error, reload } = useApi<RepoDetail>(id ? `/repos/${id}` : null, busy ? 2000 : 15000);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Findings");
+  const [tab, setTab] = useState<Tab>(TABS.includes(asked) ? asked : "Summary");
   const [problem, setProblem] = useState("");
-  const [category, setCategory] = useState(params.get("category") ?? "");
   useEffect(() => { if (r) setBusy(isActive(r)); }, [r]);
+  useEffect(() => { if (TABS.includes(asked)) setTab(asked); }, [params, asked]);
   if (!r) return <p role="alert">{id ? error : "Choose a repository first."}</p>;
-  const running = r.scans.find((s) => s.status === "running");
-  const steps = Object.keys(STEPS).length;
+  const running = r.scans.find((s) => s.status === "running"), steps = Object.keys(STEPS).length;
   const done = running?.steps.filter((s) => s.status !== "running").length ?? 0;
   const failed = r.grades && r.scans.find((s) => s.status === "partial" || s.status === "done")?.steps.filter((s) => s.status === "failed");
-  const pick = (c: Category) => { setCategory(category === c ? "" : c); setTab("Findings"); };
   return (
     <>
       <section className="about">
-        <Cube size={118} faces={r.grades?.faces} scanning={!!running} />
+        <Cube size={62} faces={r.grades?.faces} scanning={!!running} />
         <div>
-          <div className="row between">
-            <div><h1 className="wrap">{r.full_name}</h1>
-              <p className="muted">{r.finished_at ? `Branch ${r.branch}, commit ${r.sha?.slice(0, 7)}, scanned ${ago(r.finished_at)}` : gateText(r)}</p></div>
-            <div className="row">
-              <a className="btn" href={`https://github.com/${r.full_name}`} target="_blank" rel="noreferrer">Open on GitHub</a>
-              <button className="btn primary" disabled={isActive(r) || !r.connected} onClick={() => call(`/repos/${id}/scan`, "POST").then(() => { setProblem(""); setBusy(true); reload(); }, (e) => setProblem(e.message))}>
-                <Icon name="play" size={16} />{running ? `Scanning, ${done} of ${steps} steps` : isActive(r) ? "Waiting to scan" : "Scan now"}</button>
-            </div>
-          </div>
-          {running && <div className="meter" style={{ marginTop: 18 }} role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={steps} aria-valuenow={done}><i style={{ width: `${(100 * done) / steps}%` }} /></div>}
-          {r.grades && <div className="split">
-            <div className="faces">{(Object.keys(FACE_NAMES) as (keyof typeof FACE_NAMES)[]).map((k) => <div key={k}><LetterBox value={r.grades!.faces[k]} /><span>{FACE_NAMES[k]}</span></div>)}</div>
-            <div className="stack" style={{ gap: 10 }}><h2>{gateText(r)}</h2><ul className="gate">{r.grades.conditions.map((c) => (
-              <li key={c.name}><Icon name={c.found ? "cross" : "check"} size={17} color={c.found ? "var(--e)" : "var(--a)"} />
-                <span>{c.name}{c.found > 0 && <span className="muted">, {num(c.found)} found</span>}</span></li>))}</ul></div>
-          </div>}
+          <h1 className="wrap">{r.full_name}</h1>
+          <p className="muted">{r.finished_at ? `Branch ${r.branch}, commit ${r.sha?.slice(0, 7)}, scanned ${ago(r.finished_at)}` : gateText(r)}</p>
+          {r.grades && <div className="faces">{(Object.keys(FACE_NAMES) as (keyof typeof FACE_NAMES)[]).map((k) => <div key={k}><LetterBox value={r.grades!.faces[k]} /><span>{FACE_NAMES[k]}</span></div>)}</div>}
+        </div>
+        <div className="row">
+          <a className="btn" href={`https://github.com/${r.full_name}`} target="_blank" rel="noreferrer">Open on GitHub</a>
+          <button className="btn primary" disabled={isActive(r) || !r.connected} onClick={() => call(`/repos/${id}/scan`, "POST").then(() => { setProblem(""); setBusy(true); reload(); }, (e) => setProblem(e.message))}>
+            <Icon name="play" size={16} />{running ? `Scanning, ${done} of ${steps} steps` : isActive(r) ? "Waiting to scan" : "Scan now"}</button>
         </div>
       </section>
-      <div className="kinds">{(Object.keys(CATEGORIES) as Category[]).map((c) => {
-        const counts = SEVERITIES.map((s) => countOf(r.categories, c, s));
-        return <button key={c} aria-pressed={category === c} onClick={() => pick(c)}><Icon name={c} /><span className="big nums">{num(counts.reduce((a, b) => a + b, 0))}</span><span className="small">{CATEGORIES[c]}</span><Track counts={counts} /></button>;
-      })}</div>
       {problem && <p className="notice bad" role="alert">{problem}</p>}
       {r.scan_status === "failed" && <p className="notice bad" role="alert">The last scan failed: {r.scan_error}</p>}
       {!!failed?.length && <p className="notice">These checks failed, so the results are incomplete: {failed.map((s) => STEPS[s.step]).join(", ")}. See the scan log.</p>}
       <div className="tabs" role="tablist">{TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}</div>
-      {tab === "Findings" && (r.finished_at ? <Findings key={category} repo={id} initial={new URLSearchParams({ category, finding: params.get("finding") ?? "" })} version={r.finished_at} changed={reload} /> : <ScanLog scans={r.scans} />)}
-      {tab === "Packages" && <Bom key={r.finished_at} id={id} kind="sbom">{(c) => <Packages items={c} />}</Bom>}
-      {tab === "Cryptography" && <Bom key={r.finished_at} id={id} kind="cbom">{(c) => <Crypto items={c} />}</Bom>}
-      {tab === "Statistics" && (r.stats?.files != null ? <Statistics s={r.stats} /> : <p>Statistics appear when the first scan finishes.</p>)}
+      {tab === "AI scan" ? <AiScan r={r} changed={reload} /> : !r.finished_at && tab !== "Scan log" ? <p className="panel">Results appear here when the first scan finishes. The scan log shows how far it is.</p> : <>
+        {tab === "Summary" && (r.grades ? <Summary key={r.finished_at} r={r} open={() => setTab("Findings")} openAi={() => setTab("AI scan")} /> : <p className="panel">{gateText(r)}</p>)}
+        {tab === "Findings" && <Findings key={params.toString()} repo={id} initial={new URLSearchParams(params)} version={r.finished_at ?? 0} changed={reload} />}
+        {tab === "Packages" && <Inventory key={r.finished_at} r={r} />}
+        {tab === "Quality" && (r.stats?.files != null ? <Quality r={r} /> : <p className="panel">Quality results appear when a scan finishes.</p>)}</>}
       {tab === "Scan log" && <ScanLog scans={r.scans} />}
     </>
   );
