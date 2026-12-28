@@ -25,7 +25,7 @@ To try it without connecting an account, enter any public repository under **Set
 | Page | Question it answers |
 |---|---|
 | Overview | Which repositories need attention, and what to fix first? |
-| AI scans | Which flaws would only a person reading the code notice? |
+| Repository, AI scan | Which flaws would only a person reading the code notice? |
 | Pull requests | Does this change make things worse? |
 | Repository, Quality | Is this code easy to change safely? |
 | Policy | What must be true before we trust code? |

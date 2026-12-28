@@ -5,10 +5,11 @@ import { Suspense, useEffect, useState } from "react";
 import { ago, call, CATEGORIES, effort, listOf, num, plural, SEVERITIES, STEPS, sum, useApi, type Category, type Group, type Measure, type RepoDetail, type Scan, type Stats } from "@/lib/api";
 import { countOf, Cube, FACE_NAMES, gateText, isActive, LetterBox, Track } from "@/lib/cube";
 import { Findings, FixFirst, Tally } from "@/lib/findings";
+import { AiScan, AiSummary } from "@/lib/aiscan";
 import { Icon } from "@/lib/icons";
 import { Packages } from "@/lib/packages";
 
-const TABS = ["Summary", "Findings", "Packages", "Quality", "Scan log"] as const;
+const TABS = ["Summary", "Findings", "AI scan", "Packages", "Quality", "Scan log"] as const;
 type Tab = (typeof TABS)[number];
 type Component = {
   type: string; name: string; properties?: { name: string; value: string }[]; cryptoProperties?: { assetType: string };
@@ -91,16 +92,7 @@ function Quality({ r }: { r: RepoDetail }) {
   </div>;
 }
 
-function AiScan({ r }: { r: RepoDetail }) {
-  const v = r.review, busy = v && ["queued", "running", "stopping"].includes(v.status);
-  return <section className="panel"><div className="row between"><h2>AI scan</h2><Link className="btn" href={v ? `/ai/?id=${v.id}` : `/ai/?repo=${r.id}`}>{v ? "Open the report" : "Start an AI scan"}</Link></div>
-    {!v ? <p className="muted">Reads the code like a security reviewer and finds flaws that rules cannot describe, such as a missing ownership check.</p>
-      : busy ? <p className="muted">Running, {v.finished} of {v.total || 1} steps done.</p>
-      : <div className="row"><Tally counts={listOf(v.counts)} /><span className="muted">{sum(listOf(v.counts)) ? "" : "Nothing open. "}Scanned {ago(v.finished_at)}</span></div>}
-  </section>;
-}
-
-function Summary({ r, open }: { r: RepoDetail; open: (c: Category) => void }) {
+function Summary({ r, open, openAi }: { r: RepoDetail; open: (c: Category) => void; openAi: () => void }) {
   const { data } = useApi<{ items: Group[] }>(`/findings/groups?repo=${r.id}&limit=6`);
   const kinds = (Object.keys(CATEGORIES) as Category[]).map((c) => ({ c, counts: SEVERITIES.map((s) => countOf(r.categories, c, s)) })), peak = Math.max(1, ...kinds.map((k) => sum(k.counts)));
   return <div className="cols">
@@ -109,7 +101,7 @@ function Summary({ r, open }: { r: RepoDetail; open: (c: Category) => void }) {
       <section className="panel"><div className="row between"><h2>{gateText(r)}</h2><a className="btn" href={`/api/repos/${r.id}/sarif`}>Download SARIF</a></div><ul className="gate">{r.grades!.conditions.map((c) => <li key={c.name}><Icon name={c.found ? "cross" : "check"} size={17} color={c.found ? "var(--e)" : "var(--a)"} /><span>{c.name}{c.found > 0 && <span className="muted">, {num(c.found)} found</span>}</span></li>)}</ul></section>
       <section className="panel"><h2>Open findings by type</h2><div className="bars">{kinds.map(({ c, counts }) => <Link key={c} href={`/repo/?id=${r.id}&tab=Findings&category=${c}`} onClick={() => open(c)} aria-label={`${CATEGORIES[c]}: ${SEVERITIES.map((s, i) => `${counts[i]} ${s}`).join(", ")}`}>
         <span className="name"><Icon name={c} size={18} />{CATEGORIES[c]}</span><Track counts={counts} width={sum(counts) / peak} /><span className="nums" style={{ textAlign: "right" }}>{num(sum(counts))}</span></Link>)}</div></section>
-      <AiScan r={r} />
+      <AiSummary r={r} open={openAi} />
     </div>
   </div>;
 }
@@ -156,8 +148,8 @@ function Inner() {
       {r.scan_status === "failed" && <p className="notice bad" role="alert">The last scan failed: {r.scan_error}</p>}
       {!!failed?.length && <p className="notice">These checks failed, so the results are incomplete: {failed.map((s) => STEPS[s.step]).join(", ")}. See the scan log.</p>}
       <div className="tabs" role="tablist">{TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}</div>
-      {!r.finished_at && tab !== "Scan log" ? <p className="panel">Results appear here when the first scan finishes. The scan log shows how far it is.</p> : <>
-        {tab === "Summary" && (r.grades ? <Summary key={r.finished_at} r={r} open={() => setTab("Findings")}/> : <p className="panel">{gateText(r)}</p>)}
+      {tab === "AI scan" ? <AiScan r={r} changed={reload} /> : !r.finished_at && tab !== "Scan log" ? <p className="panel">Results appear here when the first scan finishes. The scan log shows how far it is.</p> : <>
+        {tab === "Summary" && (r.grades ? <Summary key={r.finished_at} r={r} open={() => setTab("Findings")} openAi={() => setTab("AI scan")} /> : <p className="panel">{gateText(r)}</p>)}
         {tab === "Findings" && <Findings key={params.toString()} repo={id} initial={new URLSearchParams(params)} version={r.finished_at ?? 0} changed={reload} />}
         {tab === "Packages" && <Inventory key={r.finished_at} r={r} />}
         {tab === "Quality" && (r.stats?.files != null ? <Quality r={r} /> : <p className="panel">Quality results appear when a scan finishes.</p>)}</>}

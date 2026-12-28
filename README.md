@@ -48,7 +48,7 @@ How many rules a language has differs a lot. Python, JavaScript, TypeScript and 
 
 ### AI scans
 
-Off until you set `OPENROUTER_KEY` and `AI_MODEL` in `.env`. Start one under **AI scans**. The model plans the review, looks for
+Off until you set `OPENROUTER_KEY` and `AI_MODEL` in `.env`. Start one on the **AI scan** tab of a repository. The model plans the review, looks for
 flaws one question at a time, and a second independent pass tries to disprove each one. A finding is kept only if the code it
 quotes is really in the file, and the page shows what was ruled out and why. It can also write a repair, which Gatecube applies
 to a copy and scans again. AI findings are advice: they never change a rating or the gate.

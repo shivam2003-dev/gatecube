@@ -70,7 +70,7 @@ export default function Page() {
       </section>
       <section className="panel">
         <h2>AI scans</h2>
-        {data.ai.ready ? <p>Uses {data.ai.model} through {data.ai.host}. One scan costs at most ${data.ai.limit}. The last 30 days cost ${data.ai.spent.toFixed(2)} for {plural(data.ai.calls, "request")}. <Link href="/ai/">Open AI scans</Link></p>
+        {data.ai.ready ? <p>Uses {data.ai.model} through {data.ai.host}. One scan costs at most ${data.ai.limit}. The last 30 days cost ${data.ai.spent.toFixed(2)} for {plural(data.ai.calls, "request")}. Start one on the AI scan tab of a repository.</p>
           : <p style={{ maxWidth: "70ch" }}>Not set up. Put OPENROUTER_KEY and AI_MODEL in the .env file, then run <code>docker compose up -d</code>. For a model on your own machine, set AI_BASE_URL too.</p>}
       </section>
       <Tokens />

@@ -5,7 +5,7 @@ An AI scan reads the code like a security reviewer and looks for that second kin
 
 ## Start one
 
-Go to **AI scans**, choose a repository and press **Send code and scan**. The page shows each step while it runs. You
+Open a repository, go to its **AI scan** tab and press **Send code and scan**. The tab shows each step while it runs. You
 can stop at any time and keep what is finished.
 
 !!! warning "Your code leaves your machine"

@@ -8,7 +8,7 @@ import { Icon, type IconName } from "./icons";
 
 const LINKS: [string, string, IconName][] = [
   ["/", "Overview", "overview"], ["/portfolios/", "Portfolios", "portfolios"], ["/repositories/", "Repositories", "repositories"],
-  ["/findings/", "Findings", "findings"], ["/ai/", "AI scans", "ai"], ["/pulls/", "Pull requests", "pull"], ["/packages/", "Packages", "dependency"], ["/standards/", "Standards", "standards"], ["/policy/", "Policy", "policy"], ["/settings/", "Settings", "settings"]];
+  ["/findings/", "Findings", "findings"], ["/pulls/", "Pull requests", "pull"], ["/packages/", "Packages", "dependency"], ["/standards/", "Standards", "standards"], ["/policy/", "Policy", "policy"], ["/settings/", "Settings", "settings"]];
 const PARENT: Record<string, string> = { "/repo/": "/repositories/", "/portfolio/": "/portfolios/" };
 
 function flipTheme() {
